@@ -75,10 +75,10 @@ struct link_record {
  * setting NVM_CTRL[CLR_FLASH_CACHE] and LPCAC_CTRL[CLR_LPCAC], but never
  * writes them back to 0. Both bits hold their cache cleared while set, so
  * the code runs uncached until the next reset and Ethernet streaming loses
- * about 60 % of the RX samples. Every flash operation here is followed by
- * this release.
+ * about 60 % of the RX samples. Every flash operation is followed by this
+ * release, also those of the firmware update (update/fw_update.c).
  */
-static void flash_caches_release(void)
+void config_store_release_flash_caches(void)
 {
 	SYSCON->NVM_CTRL &= ~SYSCON_NVM_CTRL_CLR_FLASH_CACHE_MASK;
 	SYSCON->LPCAC_CTRL &= ~SYSCON_LPCAC_CTRL_CLR_LPCAC_MASK;
@@ -103,7 +103,7 @@ static int save_record(const char *name, const char *what, const void *rec, size
 	}
 
 	ret = settings_save_one(name, rec, len);
-	flash_caches_release();
+	config_store_release_flash_caches();
 	stream_idle_unlock();
 
 	if (ret < 0) {
@@ -323,7 +323,7 @@ int config_store_erase(void)
 	if (ret == 0) {
 		ret = flash_area_erase(fa, 0, fa->fa_size);
 		flash_area_close(fa);
-		flash_caches_release();
+		config_store_release_flash_caches();
 	}
 
 	stream_idle_unlock();
@@ -352,14 +352,14 @@ int config_store_init(bool factory_reset)
 
 	/* Mounting and loading may write to the flash (NVS recovery, GC); no stream runs yet */
 	ret = settings_subsys_init();
-	flash_caches_release();
+	config_store_release_flash_caches();
 	if (ret < 0) {
 		LOG_ERR("Settings init failed (%d)", ret);
 		return ret;
 	}
 
 	ret = settings_load_subtree("phenix");
-	flash_caches_release();
+	config_store_release_flash_caches();
 	/* Records loaded before a failure still apply */
 	boot_link = host_link;
 	if (ret < 0) {

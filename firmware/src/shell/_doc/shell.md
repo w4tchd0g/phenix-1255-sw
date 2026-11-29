@@ -25,6 +25,10 @@ the relocation script would otherwise pick Zephyr's own `shell_cmds.c`
 | `phenix display key <left\|right\|ok\|back>` | Simulate a front panel button (`ok` short, `back` long press of OK) |
 | `phenix display test [s]` | Colour zone test pattern (default 10 s) |
 | `phenix display dump` | Print the content last sent to the display ([display.md](../../display/_doc/display.md)) |
+| `phenix fw` | Running firmware with its MCUboot image version and whether it is confirmed or a test image, state of a firmware update, largest image ([update.md](../../update/_doc/update.md)) |
+| `phenix fw accept` | Install a received update that waits for its confirmation (reboots), like *Yes* on the front panel |
+| `phenix fw reject` | Discard a received update that waits for its confirmation |
+| `phenix fw confirm` | Confirm a running test image, so that the next reset does not revert it |
 
 Network and host link settings take effect after `kernel reboot cold`.
 

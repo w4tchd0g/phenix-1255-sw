@@ -30,6 +30,7 @@ target_sources(app PRIVATE
   src/shell/shell_commands.c
   src/stream/sample_io.c
   src/stream/stream.c
+  src/update/fw_update.c
   src/usb/transport_usb.c
 )
 
@@ -48,6 +49,7 @@ zephyr_code_relocate(
     src/ethernet/web_ui.c
     src/shell/shell_commands.c
     src/stream/sample_io.c
+    src/update/fw_update.c
   LOCATION SRAMX_BSS_NOINIT
 )
 

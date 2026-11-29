@@ -3,6 +3,7 @@
  * Copyright (c) 2026 Phenix-1255 contributors
  */
 
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -32,6 +33,7 @@
 #include "radio/sx1255_regs.h"
 #include "stream/sample_io.h"
 #include "stream/stream.h"
+#include "update/fw_update.h"
 
 LOG_MODULE_REGISTER(display_ui, LOG_LEVEL_INF);
 
@@ -99,12 +101,13 @@ enum screen {
 	SCREEN_CONFIRM,
 	SCREEN_MESSAGE,
 	SCREEN_TEST,
+	SCREEN_UPDATE,
 };
 
 static const char *const screen_names[] = {
 	[SCREEN_SPLASH] = "splash", [SCREEN_PAGES] = "pages",     [SCREEN_MENU] = "menu",
 	[SCREEN_ABOUT] = "about",   [SCREEN_CONFIRM] = "confirm", [SCREEN_MESSAGE] = "message",
-	[SCREEN_TEST] = "test",
+	[SCREEN_TEST] = "test",     [SCREEN_UPDATE] = "update",
 };
 
 enum page {
@@ -250,6 +253,9 @@ static struct {
 	struct phenix_net_cfg net;
 	bool net_dirty;
 	uint32_t activity;
+	/* Firmware update shown on SCREEN_UPDATE */
+	struct fw_update_info fw;
+	bool fw_yes;
 } ui;
 
 static uint8_t fb[FB_SIZE];
@@ -547,7 +553,7 @@ static void draw_page_system(void)
 
 	serial_string(serial, sizeof(serial));
 
-	line(0, "FW %s", APP_VERSION_EXTENDED_STRING);
+	line(0, "FW %s%s", APP_VERSION_EXTENDED_STRING, fw_update_image_confirmed() ? "" : " test");
 	line(1, "Zephyr %s", KERNEL_VERSION_STRING);
 	line(2, "Up %ud %02u:%02u:%02u", up / 86400U, (up / 3600U) % 24U, (up / 60U) % 60U,
 	     up % 60U);
@@ -1177,6 +1183,132 @@ static void confirm_key(enum display_ui_key key)
 	}
 }
 
+/* Firmware update */
+
+static void draw_update(const struct ui_status *s)
+{
+	static const int no_x = 30;
+	static const int yes_x = 80;
+	const struct fw_update_info *fw = &ui.fw;
+
+	draw_header("UPDATE", s);
+
+	switch (fw->state) {
+	case FW_UPDATE_RECEIVING:
+		line(0, "Receiving firmware");
+		line(1, "%u of %u KB", fw->received / 1024U, fw->size / 1024U);
+		line(2, "%u %%",
+		     (fw->size > 0U) ? (uint32_t)(100ULL * fw->received / fw->size) : 0U);
+		break;
+	case FW_UPDATE_CONFIRM:
+		line(0, "Install firmware");
+		line(1, "%s?", fw->version);
+		line(2, "Size %u KB", fw->size / 1024U);
+		line(3, "Now %s", APP_VERSION_STRING);
+		if (ui.fw_yes) {
+			fb_text(fb, FB_ROWS - 1, no_x, " No ", false);
+			fb_chip(fb, FB_ROWS - 1, yes_x, " Yes ");
+		} else {
+			fb_chip(fb, FB_ROWS - 1, no_x, " No ");
+			fb_text(fb, FB_ROWS - 1, yes_x, " Yes ", false);
+		}
+		break;
+	case FW_UPDATE_INSTALLING:
+		line(0, "Installing");
+		line(1, "%s", fw->version);
+		line(2, "Rebooting ...");
+		line(3, "Do not power off.");
+		break;
+	case FW_UPDATE_REJECTED:
+		line(0, "Update discarded");
+		line(1, "%s", (fw->result == -ETIMEDOUT) ? "Not confirmed in time" : "Rejected");
+		break;
+	case FW_UPDATE_FAILED:
+		line(0, "Update failed");
+		line(1, "Error %d", fw->result);
+		line(2, "See console");
+		break;
+	case FW_UPDATE_IDLE:
+	default:
+		break;
+	}
+}
+
+/*
+ * Same rules as confirm_key(): Left and Right pick No and Yes, OK answers,
+ * Back declines. The other states only wait or show a result.
+ */
+static void update_key(enum display_ui_key key)
+{
+	if (ui.fw.state != FW_UPDATE_CONFIRM) {
+		if (ui.fw.state == FW_UPDATE_REJECTED || ui.fw.state == FW_UPDATE_FAILED) {
+			ui.screen = SCREEN_PAGES;
+		}
+		return;
+	}
+
+	switch (key) {
+	case DISPLAY_KEY_LEFT:
+		ui.fw_yes = false;
+		return;
+	case DISPLAY_KEY_RIGHT:
+		ui.fw_yes = true;
+		return;
+	case DISPLAY_KEY_BACK:
+		ui.fw_yes = false;
+		break;
+	case DISPLAY_KEY_OK:
+	default:
+		break;
+	}
+
+	if (ui.fw_yes) {
+		save_display_cfg();
+		(void)fw_update_accept();
+	} else {
+		(void)fw_update_reject();
+	}
+}
+
+static void wake(int64_t now);
+
+/* Shows the update screen whenever the state of an update changes */
+static void track_update(int64_t now)
+{
+	struct fw_update_info fw;
+
+	fw_update_get_info(&fw);
+	if (fw.state == ui.fw.state) {
+		ui.fw = fw;
+		return;
+	}
+	ui.fw = fw;
+
+	switch (fw.state) {
+	case FW_UPDATE_RECEIVING:
+	case FW_UPDATE_INSTALLING:
+		ui.screen = SCREEN_UPDATE;
+		break;
+	case FW_UPDATE_CONFIRM:
+		/* A new question always starts on No */
+		ui.fw_yes = false;
+		ui.screen = SCREEN_UPDATE;
+		break;
+	case FW_UPDATE_REJECTED:
+	case FW_UPDATE_FAILED:
+		ui.screen = SCREEN_UPDATE;
+		ui.screen_until = now + 2 * MESSAGE_MS;
+		break;
+	case FW_UPDATE_IDLE:
+	default:
+		if (ui.screen == SCREEN_UPDATE) {
+			ui.screen = SCREEN_PAGES;
+		}
+		return;
+	}
+	wake(now);
+}
+
 /* Other screens */
 
 static void draw_message(const struct ui_status *s)
@@ -1297,6 +1429,9 @@ static void render(void)
 	case SCREEN_TEST:
 		draw_test();
 		break;
+	case SCREEN_UPDATE:
+		draw_update(&s);
+		break;
 	}
 
 	flush();
@@ -1352,6 +1487,9 @@ static void handle_key(enum display_ui_key key, bool fast, int64_t now)
 			close_message();
 		}
 		break;
+	case SCREEN_UPDATE:
+		update_key(key);
+		break;
 	case SCREEN_SPLASH:
 	case SCREEN_TEST:
 	default:
@@ -1381,6 +1519,8 @@ static void handle_event(const struct ui_event *ev, int64_t now)
 static void update_timers(int64_t now)
 {
 	uint32_t activity = activity_signature();
+
+	track_update(now);
 
 	if (activity != ui.activity) {
 		ui.activity = activity;
@@ -1429,6 +1569,13 @@ static void update_timers(int64_t now)
 		break;
 	case SCREEN_TEST:
 		if (now >= ui.screen_until) {
+			ui.screen = SCREEN_PAGES;
+			ui.page_since = now;
+		}
+		break;
+	case SCREEN_UPDATE:
+		if ((ui.fw.state == FW_UPDATE_REJECTED || ui.fw.state == FW_UPDATE_FAILED) &&
+		    now >= ui.screen_until) {
 			ui.screen = SCREEN_PAGES;
 			ui.page_since = now;
 		}

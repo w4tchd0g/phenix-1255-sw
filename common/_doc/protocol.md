@@ -46,9 +46,12 @@ Every message starts with an 8-byte header:
 | 6 | u16 | length | Payload length (max. 256) |
 
 Each request receives exactly one response with the same `seq`. A response
-payload starts with an `int32` status (0 or a negative errno value:
-`EIO` -5, `EAGAIN` -11, `EBUSY` -16, `ENODEV` -19, `EINVAL` -22, `ERANGE` -34,
-`ENOTSUP` -134), followed by the response data if the status is 0.
+payload starts with an `int32` status (0 or a negative errno value of the
+firmware: `EPERM` -1, `EIO` -5, `EAGAIN` -11, `EBUSY` -16, `ENODEV` -19,
+`EINVAL` -22, `EFBIG` -27, `ERANGE` -34, `EBADMSG` -77, `ECONNABORTED` -113,
+`ETIMEDOUT` -116, `ENOTSUP` -134, `ECANCELED` -140), followed by the response
+data if the status is 0. The values are fixed by the protocol and differ
+from the errno values of Linux and macOS.
 
 On USB each control message is sent as one bulk transfer, terminated by a
 short packet or, after a transfer of whole packets, by a zero-length packet
@@ -71,6 +74,11 @@ short packet or, after a transfer of whole packets, by a zero-length packet
 | 0x21 | WRITE_REG | `addr` u8, `count` u8, 2 x reserved, `count` bytes | - |
 | 0x30 | STREAM_RX | `value` u8 (1 enable, 0 disable) | `counter` i64 |
 | 0x31 | STREAM_TX | `value` u8 (1 enable, 0 disable) | `counter` i64 |
+| 0x40 | FW_BEGIN | `size` u32, `crc32` u32 | - |
+| 0x41 | FW_DATA | `offset` u32, 1..252 image bytes | - |
+| 0x42 | FW_END | - | `phx_fw_status` |
+| 0x43 | FW_STATUS | - | `phx_fw_status` |
+| 0x44 | FW_ABORT | - | - |
 
 Notes:
 
@@ -91,6 +99,47 @@ Notes:
 - **STREAM_TX enable** switches on PA_EN and, if enabled by SET_TX_OUTPUT
   (default on), the SX1255 TX driver. **Disable** switches both off and
   clears the TX buffer.
+- **FW_\***: firmware update, see [below](#firmware-update).
+
+### Firmware update
+
+The host transfers an MCUboot image (`zephyr.signed.bin`) into the update
+slot of the device; the device installs it only after a confirmation on its
+front panel ([update.md](../../firmware/src/update/_doc/update.md)).
+
+1. **FW_BEGIN** with the file size and its CRC-32 (IEEE 802.3, the value of
+   `zlib.crc32`). `EBUSY`: a stream runs or another update (also from the
+   web interface) is in progress; `EFBIG`: larger than `max_size`.
+2. **FW_DATA** chunks in order; `offset` must equal the number of bytes sent
+   before. The first chunk must contain the 32-byte image header (MCUboot
+   magic `0x96f3b83d`). Any error ends the transfer (state failed).
+3. **FW_END** checks the CRC of the received data and of the image read back
+   from the flash and the image header. On success the state is
+   `confirm` and the front panel asks for a confirmation (120 s).
+4. **FW_STATUS** polls until the state leaves `confirm`; the polls also keep
+   the link alive. In state `installing` the device reboots after about
+   1.5 s and MCUboot installs the image. The host session ends with the
+   reboot.
+5. After the reboot the new firmware runs as a test image (`confirmed` 0).
+   The next HELLO (or a request to the web interface) confirms it; without
+   that, the next reset returns to the previous firmware.
+
+**FW_ABORT** ends a transfer of this session; the end of the session does
+the same. A confirmation that is already shown on the device is not
+affected by either.
+
+`phx_fw_status` (52 bytes):
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | u8 | state (0 idle, 1 receiving, 2 confirm, 3 installing, 4 rejected, 5 failed) |
+| 1 | u8 | confirmed (1 running image confirmed, 0 test image) |
+| 2 | u16 | reserved |
+| 4 | i32 | result (status code of the last failure; `ECANCELED` rejected, `ETIMEDOUT` not answered in time) |
+| 8 | u32 | size (from FW_BEGIN) |
+| 12 | u32 | received |
+| 16 | u32 | max_size (largest image the update slot holds) |
+| 20 | char[32] | version of the received image, NUL terminated |
 
 ### Device information (`phx_info`, 120 bytes)
 

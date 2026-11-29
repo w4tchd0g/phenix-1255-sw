@@ -91,7 +91,7 @@ by hand.
 | NETWORK | Current IP address and its source, MAC address, control and sample port, host link in use (`Link USB, reboot: ETH` while a changed link waits for the reboot) |
 | RF | Gain source (`host`/`man`) and gains of RX (LNA, PGA) and TX (DAC, MIX) in dB, RX input, TX driver, PA, SX1255 state |
 | STREAM | Sample counter, RX/TX packet counters, late/early TX packets, SAI FIFO and frame sync errors |
-| SYSTEM | Firmware and Zephyr version, uptime, last reset cause, serial number |
+| SYSTEM | Firmware version (`test` while the running image is not confirmed after an update), Zephyr version, uptime, last reset cause, serial number |
 | HARDWARE | Hardware variant and HW_ID jumpers ([board.md](../../board/_doc/board.md#hardware-variant)) |
 
 On unsupported hardware the front panel shows only a static HARDWARE ERROR
@@ -160,6 +160,23 @@ MENU
 - Reboot, factory reset and the host link change switch the PA off and close
   the host session first, like a reboot from the web interface. The confirmation shows a
   warning while a host session is open.
+
+### Firmware update
+
+When a firmware update starts, the display switches to the UPDATE screen
+from any page or menu ([update.md](../../update/_doc/update.md)):
+
+| State | Screen |
+|---|---|
+| receiving | `Receiving firmware`, received and total KB, percent |
+| confirm | `Install firmware` with the new version, its size and the running version; *No* / *Yes* |
+| installing | `Installing`, version, `Rebooting ...` |
+| rejected, failed | Result for 5 s (`Rejected`, `Not confirmed in time`, `Update failed` with the error), then the status pages |
+
+The question follows the rules of the other confirmations: *No* is
+preselected, Left chooses *No*, Right *Yes*, OK executes the choice, a long
+press of OK declines. It is not closed by the menu timeout; the update module
+discards the update after 120 s without an answer.
 
 ### Dimming
 

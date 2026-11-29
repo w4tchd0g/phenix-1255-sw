@@ -29,7 +29,7 @@ PA off in this window.
 | LED | Off | On | Slow blink (1 Hz) | Fast blink (5 Hz) |
 |---|---|---|---|---|
 | LED0 green (OK) | | Host connected | Ready, no host connected | Factory reset acknowledged |
-| LED1 yellow (INFO) | | Fallback IP address in use | Waiting for DHCP | Factory reset acknowledged |
+| LED1 yellow (INFO) | | Fallback IP address in use; firmware update received or installing | Waiting for DHCP | Factory reset acknowledged; firmware update waits for its confirmation |
 | LED2 red (ERR) | No error | Error, PA emergency shutdown | | Factory reset acknowledged |
 
 At boot each LED lights alone for 200 ms as a lamp test: green, yellow,
@@ -38,6 +38,17 @@ state set meanwhile (boot error, watchdog reset, factory reset) shows
 when the test ends.
 
 A short flash of LED1 indicates a late TX packet or an RX overflow.
+
+During a firmware update LED1 shows the update instead of the network
+state: on while the image is received and checked and while the device
+reboots to install it, fast blinking while the update waits for the
+confirmation on the front panel
+([update.md](../../update/_doc/update.md#confirmation-on-the-device)). When
+the update is rejected, fails or times out, LED1 returns to the network
+state. Fast blinking of LED1 alone is an update waiting for its
+confirmation; during the factory reset acknowledgement all three LEDs blink.
+`board_led_override()` implements this: it replaces the mode set with
+`board_led_set()` until it is cleared, without changing it.
 LED2 blinks slowly after a watchdog reset until the next successful stream
 start. The red LED of the FRDM-MCXN947 itself (P0_10) is used only on
 unsupported hardware ([Hardware variant](#hardware-variant)).

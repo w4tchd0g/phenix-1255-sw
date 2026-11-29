@@ -66,6 +66,9 @@ get `400 Bad Request`.
 | `/` | GET | Status and configuration form |
 | `/config` | POST | Save the settings (`application/x-www-form-urlencoded`) |
 | `/status.json` | GET | Status as JSON |
+| `/update` | GET | Firmware update page |
+| `/update?crc=<hex>` | POST | Firmware image as body (`application/octet-stream`) |
+| `/update/status` | GET | State of a firmware update as JSON |
 
 Saving validates all fields (host link, address, netmask, gateway in the
 local subnet, ports 1..65535, control port not 80). Invalid input is rejected and nothing is
@@ -86,6 +89,38 @@ status table shows the same. Gains are not changed in the web interface
 ([radio.md](../../radio/_doc/radio.md#gain-source)).
 
 The web interface is active with both host link settings.
+
+### Firmware update
+
+The status table links to `/update`. On this page a `zephyr.signed.bin` is
+dropped onto the marked area or chosen with the file dialog. The page checks
+the MCUboot magic, computes the CRC-32 and sends the file with
+`POST /update?crc=<hex>`; the device writes the body to the update slot as it
+arrives, without buffering the file. The response is the update state as
+JSON (state `confirm` and the version of the image) or an error text:
+
+| Status | Reason |
+|---|---|
+| 400 | Not an MCUboot image, incomplete, checksum mismatch, missing `crc` |
+| 403 | Request from another site (same check as for `/config`) |
+| 409 | A stream runs or another update is in progress |
+| 413 | Larger than the update slot |
+
+The page then polls `/update/status` and asks to confirm the update on the
+front panel. After the reboot it polls `/status.json` until the device is
+back and shows the new version; that request also confirms the new
+firmware ([update.md](../../update/_doc/update.md#sequence)). Like the
+settings, an upload is accepted only from the device's own page (or a
+client without `Origin` and `Referer`, e.g.
+`curl --data-binary @zephyr.signed.bin "http://phenix-1255.local/update?crc=<hex>"`).
+
+`/update/status` contains `state` (`idle`, `receiving`, `confirm`,
+`installing`, `rejected`, `failed`), `version`, `size`, `received`, `result`,
+`confirmed` and `max_size`. `/status.json` reports the running image as
+`firmware_image` (MCUboot image version) and `firmware_confirmed` (`false`
+for a test image).
+
+Every request to the web interface confirms a running test image.
 
 On macOS, name resolution of `phenix-1255.local` in browsers and `curl` may
 take a few seconds: the system also asks for an IPv6 address, which the

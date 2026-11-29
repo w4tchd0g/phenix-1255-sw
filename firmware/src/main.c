@@ -21,6 +21,7 @@
 #include "radio/sx1255.h"
 #include "stream/sample_io.h"
 #include "stream/stream.h"
+#include "update/fw_update.h"
 #include "usb/transport_usb.h"
 
 LOG_MODULE_REGISTER(main, LOG_LEVEL_INF);
@@ -60,6 +61,9 @@ int main(void)
 		/* Signal the watchdog reset until the next successful stream start */
 		board_led_set(BOARD_LED_ERR, BOARD_LED_BLINK_SLOW);
 	}
+
+	/* Before the first flash access: releases the caches MCUboot left cleared */
+	fw_update_init();
 
 	factory_reset = board_io_factory_reset_requested();
 

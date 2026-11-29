@@ -56,6 +56,7 @@ Resulting layout:
 phenix-1255-ws/
 ├── .west/
 ├── phenix-1255-sw/      (this repository)
+├── bootloader/mcuboot/
 ├── zephyr/
 └── modules/hal/{cmsis,cmsis_6,nxp}
 ```
@@ -63,8 +64,8 @@ phenix-1255-ws/
 ### Option B: existing Zephyr workspace
 
 An existing workspace can be used if it contains the Zephyr revision pinned in
-`west.yml` (or a compatible one) and the modules `cmsis`, `cmsis_6` and
-`hal_nxp`. Activate its Python environment and point `ZEPHYR_BASE` to it:
+`west.yml` (or a compatible one) and the modules `cmsis`, `cmsis_6`,
+`hal_nxp` and `mcuboot`. Activate its Python environment and point `ZEPHYR_BASE` to it:
 
 ```sh
 source <workspace>/.venv/bin/activate
@@ -76,16 +77,44 @@ export ZEPHYR_BASE=<workspace>/zephyr
 From the repository root:
 
 ```sh
-west build -b frdm_mcxn947/mcxn947/cpu0 -d build/firmware firmware
+west build --sysbuild -b frdm_mcxn947/mcxn947/cpu0 -d build/firmware firmware
 ```
 
-Add `-p always` for a pristine build.
+Add `-p always` for a pristine build. Sysbuild builds two images: the
+bootloader MCUboot and the application (configuration in
+`firmware/sysbuild.conf` and `firmware/sysbuild/`):
+
+| File | Content |
+|---|---|
+| `build/firmware/mcuboot/zephyr/zephyr.bin` | MCUboot, flash offset 0x000000 |
+| `build/firmware/firmware/zephyr/zephyr.signed.bin` | Application as MCUboot image (header, SHA-256 hash), the file for a firmware update |
+| `build/firmware/firmware/zephyr/zephyr.elf` | Application for debugging |
+
+The image version is taken from `firmware/VERSION`. Images carry a hash but
+no signature; an update is authorized by a confirmation on the front panel
+instead ([update.md](../firmware/src/update/_doc/update.md)). Flash layout:
+[firmware.md](../firmware/_doc/firmware.md#flash).
 
 ### Flash
 
-The FRDM-MCXN947 has an on-board MCU-Link debug probe (USB connector J17,
-labelled "MCU-Link"). With the default CMSIS-DAP probe firmware, use
-NXP LinkServer:
+A board with MCUboot is updated without a debugger, over HS USB, Ethernet or
+the web interface:
+
+```sh
+tools/phx_update.py build/firmware/firmware/zephyr/zephyr.signed.bin
+tools/phx_update.py --host phenix-1255.local build/firmware/firmware/zephyr/zephyr.signed.bin
+```
+
+The update is installed after it has been confirmed on the front panel
+(Right for Yes, then OK). Details, the web upload and the fall back to the
+previous firmware: [update.md](../firmware/src/update/_doc/update.md),
+the tool: [phx_update.md](../tools/_doc/phx_update.md).
+
+The first installation of MCUboot, a board without a working firmware and
+debugging need the debug probe. The FRDM-MCXN947 has an on-board MCU-Link
+(USB connector J17, labelled "MCU-Link"). With the default CMSIS-DAP probe
+firmware, use NXP LinkServer; `west flash` writes MCUboot and the
+application:
 
 ```sh
 west flash -d build/firmware
@@ -172,11 +201,12 @@ push to `develop` and on pull requests from `develop` to `main`:
 
 | Job | Runner | Checks |
 |---|---|---|
-| Firmware | Ubuntu | Pristine build for `frdm_mcxn947/mcxn947/cpu0` with `CONFIG_COMPILER_WARNINGS_AS_ERRORS=y`; memory report in the job summary |
+| Firmware | Ubuntu | Pristine sysbuild (MCUboot and application) for `frdm_mcxn947/mcxn947/cpu0` with `CONFIG_COMPILER_WARNINGS_AS_ERRORS=y` for both images; memory report in the job summary |
 | SoapySDR module | Ubuntu | Build with `CMAKE_COMPILE_WARNING_AS_ERROR=ON` and USB support, `SoapySDRUtil --info` must list the `phenix-1255` factory; syntax check of the Python tools in `tools/` |
 
-Compiler warnings fail the build. The firmware (`zephyr.bin`, `zephyr.elf`,
-`zephyr.map`) is kept as a workflow artifact for 30 days and is not
+Compiler warnings fail the build. The firmware (application
+`zephyr.signed.bin`, `zephyr.elf`, `zephyr.map` and the MCUboot
+`zephyr.bin`) is kept as a workflow artifact for 30 days and is not
 published as a release. The hardware tests in [testing.md](testing.md) are
 not part of the workflow. The workflow builds on Linux only; macOS builds
 must be checked locally before pushing (see the commands above).

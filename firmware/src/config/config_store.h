@@ -129,6 +129,13 @@ const char *config_store_link_str(enum phenix_host_link link);
  */
 int config_store_erase(void);
 
+/**
+ * Re-enable the flash and code caches after a flash program or erase: the
+ * MCXN flash driver leaves both held cleared. Every flash write in the
+ * firmware must be followed by this call.
+ */
+void config_store_release_flash_caches(void);
+
 /** Check a configuration for consistency. Returns a reason or NULL. */
 const char *config_store_validate(const struct phenix_net_cfg *cfg);
 

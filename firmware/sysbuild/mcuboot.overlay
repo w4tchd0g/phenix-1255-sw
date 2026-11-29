@@ -1,0 +1,16 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Phenix-1255 contributors
+ *
+ * MCUboot uses the same flash layout as the application. This file
+ * replaces MCUboot's own app.overlay, so it also selects the boot
+ * partition as MCUboot's code partition.
+ */
+
+#include "../boards/phenix_flash.dtsi"
+
+/ {
+	chosen {
+		zephyr,code-partition = &boot_partition;
+	};
+};

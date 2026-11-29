@@ -130,6 +130,14 @@ an exact sample. Details: [architecture.md](_doc/architecture.md).
 - Hardware variant detection (HW_ID pins); the firmware does not
   start on unsupported hardware.
 
+**Firmware update**
+- MCUboot bootloader: updates over HS USB or Ethernet with
+  `tools/phx_update.py`, or by drag and drop in the web interface, without a
+  debugger.
+- An update is installed only after a confirmation on the front panel; a
+  new firmware that does not come up is replaced by the previous one at the
+  next reset (see [update.md](firmware/src/update/_doc/update.md)).
+
 **Front panel**
 - 0.96" SSD1306 OLED with status pages (frequencies, link, network, gains,
   counters) and a menu operated with three buttons (Left, OK, Right) for
@@ -200,9 +208,19 @@ west init -l phenix-1255-sw && west update
 west zephyr-export && west packages pip --install
 
 cd phenix-1255-sw
-west build -b frdm_mcxn947/mcxn947/cpu0 -d build/firmware firmware
+west build --sysbuild -b frdm_mcxn947/mcxn947/cpu0 -d build/firmware firmware
 west flash -d build/firmware
 ```
+
+`west flash` writes the bootloader MCUboot and the firmware with the
+debugger. Later updates need no debugger:
+
+```sh
+tools/phx_update.py build/firmware/firmware/zephyr/zephyr.signed.bin   # HS USB, needs pyusb
+```
+
+or drop the same file on `http://phenix-1255.local/update`; confirm the
+update on the front panel (Right, then OK).
 
 On phenix-1255-hw the green LED blinks slowly when the device is ready.
 Existing Zephyr workspaces and J-Link are covered in
@@ -350,6 +368,7 @@ as well.
 | `net iface` | Current IP address, link state and MAC address |
 | `net ping 192.168.2.1` | Reachability of a host from the device |
 | `phenix display dump` | Front panel content as text |
+| `phenix fw` | Firmware image version, confirmed or test image, state of an update |
 | `kernel uptime` | Time since boot |
 | `kernel thread stacks` | Stack usage of all threads |
 | `kernel reboot cold` | Reboot |
@@ -387,7 +406,7 @@ transmitting tests. All commands: [shell.md](firmware/src/shell/_doc/shell.md).
 | `firmware/` | Zephyr application for the FRDM-MCXN947, one folder per module in `firmware/src/` |
 | `common/` | Wire protocol definitions shared by firmware and host |
 | `soapy/` | SoapySDR module, test programs in `soapy/tests/`, udev rule in `soapy/udev/` |
-| `tools/` | Protocol test client, logo converter for the front panel start screen, front panel GIF recorder |
+| `tools/` | Firmware update tool, protocol test client, logo converter for the front panel start screen, front panel GIF recorder |
 | `patches/` | Patches for TETRA-Bluestation and FlowStation |
 | `_doc/`, `*/_doc/` | Documentation, next to the code it describes |
 | `west.yml` | West manifest pinning the Zephyr revision |
@@ -401,9 +420,9 @@ code.
 |---|---|
 | System | [Architecture](_doc/architecture.md) · [Hardware](_doc/hardware.md) · [Building](_doc/building.md) · [Testing](_doc/testing.md) · [Roadmap](_doc/roadmap.md) |
 | Firmware | [Structure, threads, memory, PA safety](firmware/_doc/firmware.md) |
-| Firmware modules | [Board I/O](firmware/src/board/_doc/board.md) · [Configuration](firmware/src/config/_doc/config.md) · [SX1255](firmware/src/radio/_doc/radio.md) · [Sample stream and timing](firmware/src/stream/_doc/stream.md) · [Control](firmware/src/control/_doc/control.md) · [Ethernet](firmware/src/ethernet/_doc/ethernet.md) · [HS USB and test PID](firmware/src/usb/_doc/usb.md) · [Front panel](firmware/src/display/_doc/display.md) · [Console commands](firmware/src/shell/_doc/shell.md) |
+| Firmware modules | [Board I/O](firmware/src/board/_doc/board.md) · [Configuration](firmware/src/config/_doc/config.md) · [SX1255](firmware/src/radio/_doc/radio.md) · [Sample stream and timing](firmware/src/stream/_doc/stream.md) · [Control](firmware/src/control/_doc/control.md) · [Ethernet](firmware/src/ethernet/_doc/ethernet.md) · [HS USB and test PID](firmware/src/usb/_doc/usb.md) · [Front panel](firmware/src/display/_doc/display.md) · [Console commands](firmware/src/shell/_doc/shell.md) · [Firmware update](firmware/src/update/_doc/update.md) |
 | Protocol | [Wire protocol](common/_doc/protocol.md) |
-| Host | [SoapySDR module](soapy/_doc/soapy.md) · [Test programs](soapy/tests/_doc/tests.md) · [Protocol test client](tools/_doc/phx_client.md) · [Logo converter](tools/_doc/logo_to_c.md) · [Front panel GIF](tools/_doc/display_gif.md) |
+| Host | [SoapySDR module](soapy/_doc/soapy.md) · [Test programs](soapy/tests/_doc/tests.md) · [Firmware update tool](tools/_doc/phx_update.md) · [Protocol test client](tools/_doc/phx_client.md) · [Logo converter](tools/_doc/logo_to_c.md) · [Front panel GIF](tools/_doc/display_gif.md) |
 | Stations | [Patches for TETRA-Bluestation and FlowStation](patches/_doc/patches.md) |
 
 ## Acknowledgements

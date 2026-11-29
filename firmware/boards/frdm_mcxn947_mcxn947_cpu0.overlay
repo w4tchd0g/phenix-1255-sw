@@ -10,7 +10,7 @@
 
 / {
 	chosen {
-		zephyr,code-partition = &code_partition;
+		zephyr,code-partition = &slot0_partition;
 		zephyr,settings-partition = &settings_partition;
 		zephyr,display = &oled;
 		/* The second core is not used */
@@ -227,27 +227,5 @@
 	nxp,unique-mac;
 };
 
-/*
- * Internal flash layout. MCUboot is not used, so the board's MCUboot
- * partitions are replaced by one code partition and a settings partition
- * at the end of the internal flash.
- */
-&flash {
-	/delete-node/ partitions;
-
-	partitions {
-		compatible = "fixed-partitions";
-		#address-cells = <1>;
-		#size-cells = <1>;
-
-		code_partition: partition@0 {
-			label = "code";
-			reg = <0x00000000 DT_SIZE_K(1984)>;
-		};
-
-		settings_partition: partition@1f0000 {
-			label = "settings";
-			reg = <0x001f0000 DT_SIZE_K(64)>;
-		};
-	};
-};
+/* MCUboot, two image slots and the settings partition */
+#include "phenix_flash.dtsi"

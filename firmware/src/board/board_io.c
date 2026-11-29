@@ -85,6 +85,8 @@ static const struct gpio_dt_spec leds[BOARD_LED_COUNT] = {
 static const char *const led_names[BOARD_LED_COUNT] = {"ERR", "INFO", "OK"};
 
 static atomic_t led_mode[BOARD_LED_COUNT];
+/* 0: no override, otherwise the overriding mode + 1 */
+static atomic_t led_override[BOARD_LED_COUNT];
 static atomic_t led_flash_ticks[BOARD_LED_COUNT];
 static uint32_t led_tick;
 
@@ -110,7 +112,10 @@ static void led_timer_handler(struct k_timer *timer)
 	for (int i = 0; i < BOARD_LED_COUNT; i++) {
 		bool on;
 
-		switch ((enum board_led_mode)atomic_get(&led_mode[i])) {
+		atomic_val_t ovr = atomic_get(&led_override[i]);
+		atomic_val_t mode = (ovr != 0) ? ovr - 1 : atomic_get(&led_mode[i]);
+
+		switch ((enum board_led_mode)mode) {
 		case BOARD_LED_ON:
 			on = true;
 			break;
@@ -226,6 +231,20 @@ enum board_led_mode board_led_get(enum board_led led)
 {
 	return (led < BOARD_LED_COUNT) ? (enum board_led_mode)atomic_get(&led_mode[led])
 				       : BOARD_LED_OFF;
+}
+
+void board_led_override(enum board_led led, enum board_led_mode mode)
+{
+	if (led < BOARD_LED_COUNT) {
+		atomic_set(&led_override[led], (atomic_val_t)mode + 1);
+	}
+}
+
+void board_led_override_clear(enum board_led led)
+{
+	if (led < BOARD_LED_COUNT) {
+		atomic_set(&led_override[led], 0);
+	}
 }
 
 void board_led_flash(enum board_led led)

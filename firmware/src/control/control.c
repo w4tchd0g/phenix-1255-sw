@@ -22,6 +22,7 @@
 #include "radio/sx1255_regs.h"
 #include "stream/sample_io.h"
 #include "stream/stream.h"
+#include "update/fw_update.h"
 
 LOG_MODULE_REGISTER(control, LOG_LEVEL_INF);
 
@@ -31,6 +32,20 @@ BUILD_ASSERT((int)PHX_GAIN_LNA == (int)SX1255_GAIN_LNA &&
 		     (int)PHX_GAIN_MIXER == (int)SX1255_GAIN_MIXER,
 	     "gain element numbering");
 BUILD_ASSERT(SX1255_NUM_SAMPLE_RATES <= PHX_MAX_RATES, "rate list size");
+/* Firmware update states and errors are passed to the host unchanged */
+BUILD_ASSERT((int)PHX_FW_IDLE == (int)FW_UPDATE_IDLE &&
+		     (int)PHX_FW_RECEIVING == (int)FW_UPDATE_RECEIVING &&
+		     (int)PHX_FW_CONFIRM == (int)FW_UPDATE_CONFIRM &&
+		     (int)PHX_FW_INSTALLING == (int)FW_UPDATE_INSTALLING &&
+		     (int)PHX_FW_REJECTED == (int)FW_UPDATE_REJECTED &&
+		     (int)PHX_FW_FAILED == (int)FW_UPDATE_FAILED,
+	     "firmware update state numbering");
+BUILD_ASSERT(PHX_EPERM == -EPERM && PHX_EIO == -EIO && PHX_EBUSY == -EBUSY &&
+		     PHX_EINVAL == -EINVAL && PHX_EFBIG == -EFBIG && PHX_EBADMSG == -EBADMSG &&
+		     PHX_ECONNABORTED == -ECONNABORTED && PHX_ETIMEDOUT == -ETIMEDOUT &&
+		     PHX_ENOTSUP == -ENOTSUP && PHX_ECANCELED == -ECANCELED,
+	     "status codes are the firmware errno values");
+BUILD_ASSERT(FW_UPDATE_VERSION_LEN <= PHX_FW_VERSION_LEN, "firmware version length");
 
 /*
  * Serializes command execution, session open/close and sending. Commands
@@ -176,6 +191,21 @@ static void fill_status(struct phx_status *st)
 	st->fifo_errors = sys_cpu_to_le32(s.rx_fifo_errors + s.tx_fifo_errors);
 }
 
+static void fill_fw_status(struct phx_fw_status *st)
+{
+	struct fw_update_info fi;
+
+	fw_update_get_info(&fi);
+	memset(st, 0, sizeof(*st));
+	st->state = (uint8_t)fi.state;
+	st->confirmed = fw_update_image_confirmed() ? 1U : 0U;
+	st->result = (int32_t)sys_cpu_to_le32((uint32_t)fi.result);
+	st->size = sys_cpu_to_le32(fi.size);
+	st->received = sys_cpu_to_le32(fi.received);
+	st->max_size = sys_cpu_to_le32(fw_update_max_size());
+	strncpy(st->version, fi.version, sizeof(st->version) - 1U);
+}
+
 static int ensure_running(void)
 {
 	int ret;
@@ -239,6 +269,7 @@ static void dispatch(uint8_t op, uint16_t seq, const uint8_t *p, size_t len)
 		struct phx_set_freq_resp freq;
 		struct phx_set_gain_resp gain;
 		struct phx_stream_resp stream;
+		struct phx_fw_status fw;
 		uint8_t regs[PHX_MAX_REG_COUNT];
 	} r;
 	size_t rlen = 0;
@@ -265,6 +296,8 @@ static void dispatch(uint8_t op, uint16_t seq, const uint8_t *p, size_t len)
 			transport->set_rx_port(sys_le16_to_cpu(req.rx_udp_port));
 		}
 		gain_ctrl_session_start();
+		/* A host reached a freshly installed image: it can receive the next update */
+		fw_update_image_ok();
 		fill_info(&r.info);
 		rlen = sizeof(r.info);
 		break;
@@ -387,6 +420,42 @@ static void dispatch(uint8_t op, uint16_t seq, const uint8_t *p, size_t len)
 		st = cmd_stream(op == PHX_OP_STREAM_TX, p[0] != 0U, &r.stream);
 		rlen = sizeof(r.stream);
 		break;
+	case PHX_OP_FW_BEGIN: {
+		struct phx_fw_begin_req req;
+
+		if (len < sizeof(req)) {
+			st = PHX_EINVAL;
+			break;
+		}
+		memcpy(&req, p, sizeof(req));
+		st = fw_update_begin(FW_UPDATE_SRC_HOST, sys_le32_to_cpu(req.size),
+				     sys_le32_to_cpu(req.crc32));
+		break;
+	}
+	case PHX_OP_FW_DATA: {
+		struct phx_fw_data_req req;
+
+		if (len <= sizeof(req)) {
+			st = PHX_EINVAL;
+			break;
+		}
+		memcpy(&req, p, sizeof(req));
+		st = fw_update_write(FW_UPDATE_SRC_HOST, sys_le32_to_cpu(req.offset),
+				     p + sizeof(req), len - sizeof(req));
+		break;
+	}
+	case PHX_OP_FW_END:
+		st = fw_update_finish(FW_UPDATE_SRC_HOST);
+		fill_fw_status(&r.fw);
+		rlen = sizeof(r.fw);
+		break;
+	case PHX_OP_FW_STATUS:
+		fill_fw_status(&r.fw);
+		rlen = sizeof(r.fw);
+		break;
+	case PHX_OP_FW_ABORT:
+		fw_update_abort(FW_UPDATE_SRC_HOST);
+		break;
 	default:
 		st = PHX_ENOTSUP;
 		break;
@@ -499,6 +568,8 @@ void control_session_close(void)
 		transport = NULL;
 		k_work_cancel_delayable(&link_timeout_work);
 		stop_all_streams();
+		/* A transfer cannot continue without its session; a waiting confirmation stays */
+		fw_update_abort(FW_UPDATE_SRC_HOST);
 		board_led_set(BOARD_LED_OK, BOARD_LED_BLINK_SLOW);
 		LOG_INF("Session closed");
 	}

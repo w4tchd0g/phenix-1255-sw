@@ -59,8 +59,11 @@ LPCAC code cache after every program and erase operation but leaves the
 clear bits (`NVM_CTRL[CLR_FLASH_CACHE]`, `LPCAC_CTRL[CLR_LPCAC]`) set, which
 holds both caches cleared. The code then runs uncached until the next reset;
 on Ethernet the RX pump keeps up with only about 220 kS/s of 600 kS/s.
-`config_store.c` releases both bits after every flash operation; any new
-flash write must do the same.
+`config_store_release_flash_caches()` releases both bits; `config_store.c`
+calls it after every flash operation, the firmware update
+([update.md](../../update/_doc/update.md)) after each of its flash writes and
+once at start-up, because MCUboot writes the flash during an update and
+leaves the bits set as well. Any new flash write must call it.
 
 ## Flash writes and streaming
 
@@ -75,3 +78,5 @@ flash during a stream:
 - The web interface and the front panel menu end the host session and stop
   the stream before they save settings that need a reboot.
 - `phenix config set` is refused while a stream runs.
+- A firmware update is refused while a stream runs and fails if a stream is
+  started during the transfer.

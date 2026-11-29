@@ -27,6 +27,7 @@
 #include "radio/gain_ctrl.h"
 #include "radio/sx1255.h"
 #include "stream/stream.h"
+#include "update/fw_update.h"
 
 LOG_MODULE_REGISTER(web_ui, LOG_LEVEL_INF);
 
@@ -40,6 +41,9 @@ LOG_MODULE_REGISTER(web_ui, LOG_LEVEL_INF);
 #define REBOOT_DELAY  K_MSEC(500)
 
 static char req[REQ_MAX + 1];
+/* Bytes in req and length of the request head including the empty line */
+static size_t req_len;
+static size_t head_len;
 static char page[PAGE_MAX];
 static size_t page_len;
 
@@ -87,17 +91,93 @@ static void send_all(int sock, const char *buf, size_t len)
 	}
 }
 
-static void send_response(int sock, const char *status, const char *type)
+static void send_data(int sock, const char *status, const char *type, const char *data,
+		      size_t len)
 {
 	char hdr[160];
 	int n = snprintf(hdr, sizeof(hdr),
 			 "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %u\r\n"
 			 "Cache-Control: no-store\r\nConnection: close\r\n\r\n",
-			 status, type, (unsigned int)page_len);
+			 status, type, (unsigned int)len);
 
 	send_all(sock, hdr, (size_t)n);
-	send_all(sock, page, page_len);
+	send_all(sock, data, len);
 }
+
+static void send_response(int sock, const char *status, const char *type)
+{
+	send_data(sock, status, type, page, page_len);
+}
+
+static void send_text(int sock, const char *status, const char *text)
+{
+	page_len = 0;
+	out("%s\n", text);
+	send_response(sock, status, "text/plain; charset=utf-8");
+}
+
+/*
+ * Firmware update page, sent from flash. The script checks the MCUboot
+ * magic, computes the CRC-32 for the device and posts the raw file; the
+ * device streams it into slot 1 (handle_post_update()).
+ */
+static const char update_page[] =
+	"<!DOCTYPE html><html><head><meta charset='utf-8'>\n"
+	"<meta name='viewport' content='width=device-width,initial-scale=1'>\n"
+	"<title>Phenix-1255 firmware update</title><style>\n"
+	"body{font-family:sans-serif;max-width:40em;margin:1em auto;padding:0 1em}\n"
+	"#drop{border:2px dashed #888;border-radius:.5em;padding:2em 1em;text-align:center;ma"
+	"rgin:1em 0}\n"
+	"#drop.over{background:#eef}progress{width:100%}.err{color:#b00}.ok{color:#070}\n"
+	"</style></head><body><h1>Phenix-1255</h1><h2>Firmware update</h2>\n"
+	"<p>Running firmware: <b id='cur'>-</b></p>\n"
+	"<div id='drop'>Drop <code>zephyr.signed.bin</code> here<br><br>\n"
+	"<input type='file' id='file' accept='.bin'></div>\n"
+	"<progress id='bar' max='1' value='0' hidden></progress><p id='msg'></p>\n"
+	"<p><small>The update is installed only after it is confirmed on the front panel of t"
+	"he\n"
+	"device, and only while no stream is running. If the new firmware does not start, the\n"
+	"device returns to the previous one.</small></p>\n"
+	"<p><a href='/'>Back to the status page</a></p><script>\n"
+	"var T=[];for(var n=0;n<256;n++){var c=n;for(var k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1)"
+	":c>>>1;T[n]=c>>>0}\n"
+	"function crc(b){var c=-1;for(var i=0;i<b.length;i++)c=T[(c^b[i])&255]^(c>>>8);return"
+	"(c^-1)>>>0}\n"
+	"function $(i){return document.getElementById(i)}\n"
+	"function say(t,e){var m=$('msg');m.textContent=t;m.className=e?'err':'ok'}\n"
+	"function cur(){return fetch('/status.json',{cache:'no-store'}).then(function(r){retu"
+	"rn r.json()})\n"
+	".then(function(j){$('cur').textContent=j.firmware+', image '+j.firmware_image+(j.fir"
+	"mware_confirmed?'':' (test image)');return j})}\n"
+	"function poll(){fetch('/update/status',{cache:'no-store'}).then(function(r){return r"
+	".json()})\n"
+	".then(function(j){if(j.state=='confirm'){say('Firmware '+j.version+\n"
+	"' received. Confirm it on the device: Right (Yes), then OK.');setTimeout(poll,500)}\n"
+	"else if(j.state=='installing'){say('Installing '+j.version+\n"
+	"'. The device restarts, please wait ...');setTimeout(back,5000)}\n"
+	"else if(j.state=='rejected'){say(j.result==-116?'Not confirmed in time, update disca"
+	"rded.':\n"
+	"'Update rejected on the device.',1)}else{say('Update failed ('+j.result+').',1)}})\n"
+	".catch(function(){setTimeout(poll,1000)})}\n"
+	"var t0;function back(){if(!t0)t0=Date.now();cur().then(function(j){\n"
+	"say('Device restarted, running firmware '+j.firmware+'.')}).catch(function(){\n"
+	"if(Date.now()-t0<180000)setTimeout(back,2000);else say('The device did not come back"
+	".',1)})}\n"
+	"function send(f){f.arrayBuffer().then(function(a){var b=new Uint8Array(a);\n"
+	"if(b.length<32||b[0]!=0x3d||b[1]!=0xb8||b[2]!=0xf3||b[3]!=0x96){\n"
+	"say('Not an MCUboot image. Use zephyr.signed.bin from the build.',1);return}\n"
+	"var x=new XMLHttpRequest();x.open('POST','/update?crc='+crc(b).toString(16));\n"
+	"x.setRequestHeader('Content-Type','application/octet-stream');$('bar').hidden=false;\n"
+	"x.upload.onprogress=function(e){$('bar').value=e.loaded/e.total};\n"
+	"x.onload=function(){$('bar').hidden=true;if(x.status==200)poll();else say(x.response"
+	"Text,1)};\n"
+	"x.onerror=function(){$('bar').hidden=true;say('Upload failed.',1)};\n"
+	"say('Uploading '+f.name+' ...');x.send(b)})}\n"
+	"var d=$('drop');d.ondragover=function(e){e.preventDefault();d.className='over'};\n"
+	"d.ondragleave=function(){d.className=''};d.ondrop=function(e){e.preventDefault();\n"
+	"d.className='';if(e.dataTransfer.files.length)send(e.dataTransfer.files[0])};\n"
+	"$('file').onchange=function(){if(this.files.length)send(this.files[0])};cur();\n"
+	"</script></body></html>\n";
 
 static void serial_string(char *buf, size_t len)
 {
@@ -125,7 +205,9 @@ static void render_status(void)
 	serial_string(serial, sizeof(serial));
 
 	out("<h2>Status</h2><table>");
-	out("<tr><td>Firmware</td><td>%s</td></tr>", APP_VERSION_EXTENDED_STRING);
+	out("<tr><td>Firmware</td><td>%s, image %s%s (<a href=\"/update\">update</a>)</td></tr>",
+	    APP_VERSION_EXTENDED_STRING, fw_update_running_version(),
+	    fw_update_image_confirmed() ? "" : ", test image");
 	out("<tr><td>Serial</td><td>%s</td></tr>", serial);
 	hw_id_bits_str(bits, sizeof(bits));
 	out("<tr><td>Hardware</td><td>%s (HW_ID %s)</td></tr>", hw_id_name(), bits);
@@ -218,7 +300,8 @@ static void render_json(void)
 	serial_string(serial, sizeof(serial));
 
 	page_len = 0;
-	out("{\"firmware\":\"%s\",\"serial\":\"%s\",\"hardware\":\"%s\",\"hw_id\":%d,"
+	out("{\"firmware\":\"%s\",\"firmware_image\":\"%s\",\"firmware_confirmed\":%s,"
+	    "\"serial\":\"%s\",\"hardware\":\"%s\",\"hw_id\":%d,"
 	    "\"host_link\":\"%s\",\"host_link_saved\":\"%s\","
 	    "\"session\":%s,\"address\":\"%s\",\"address_mode\":\"%s\","
 	    "\"sx1255_ready\":%s,\"streaming\":%s,\"tx_enabled\":%s,\"pa\":%s,"
@@ -226,7 +309,9 @@ static void render_json(void)
 	    "\"lna\":%d,\"pga\":%d,\"dac\":%d,\"mixer\":%d,"
 	    "\"sample_rate\":%u,\"counter\":%llu,\"tx_late\":%u,\"tx_early\":%u,"
 	    "\"fifo_errors\":%u,\"last_reset\":\"%s\"}\n",
-	    APP_VERSION_EXTENDED_STRING, serial, hw_id_name(), hw_id_get(),
+	    APP_VERSION_EXTENDED_STRING, fw_update_running_version(),
+	    fw_update_image_confirmed() ? "true" : "false", serial,
+	    hw_id_name(), hw_id_get(),
 	    (config_store_boot_link() == PHENIX_LINK_USB) ? "usb" : "ethernet",
 	    (config_store_get_link() == PHENIX_LINK_USB) ? "usb" : "ethernet",
 	    control_session_active() ? "true" : "false", addr, net_config_get_mode(),
@@ -457,53 +542,61 @@ static bool get_header(const char *name, char *out, size_t len)
 	return false;
 }
 
-/* Read the request head and, if present, the body. Returns body or NULL. */
-static int read_request(int sock, char **body_out, size_t *body_len)
+/* Read the request head into req; bytes of the body may follow it */
+static int read_head(int sock)
 {
-	size_t len = 0;
 	char *end = NULL;
-	char val[16];
-	size_t content_length = 0;
-	size_t head_len;
 
+	req_len = 0;
 	while (end == NULL) {
 		ssize_t n;
 
-		if (len >= REQ_MAX) {
+		if (req_len >= REQ_MAX) {
 			return -E2BIG;
 		}
-		n = zsock_recv(sock, &req[len], REQ_MAX - len, 0);
+		n = zsock_recv(sock, &req[req_len], REQ_MAX - req_len, 0);
 		if (n <= 0) {
 			return -EIO;
 		}
-		len += (size_t)n;
-		req[len] = '\0';
+		req_len += (size_t)n;
+		req[req_len] = '\0';
 		end = strstr(req, "\r\n\r\n");
 	}
 
 	head_len = (size_t)(end - req) + 4U;
 
-	if (get_header("Content-Length", val, sizeof(val))) {
-		content_length = strtoul(val, NULL, 10);
-	}
+	return 0;
+}
+
+static size_t content_length(void)
+{
+	char val[16];
+
+	return get_header("Content-Length", val, sizeof(val)) ? strtoul(val, NULL, 10) : 0U;
+}
+
+/* Read the rest of a short body (forms) behind the head */
+static int read_body(int sock, char **body_out, size_t *body_len)
+{
+	size_t len = content_length();
 
 	/* Head and body share req: a long head leaves less room for the body */
-	if (content_length > BODY_MAX || head_len + content_length > REQ_MAX) {
+	if (len > BODY_MAX || head_len + len > REQ_MAX) {
 		return -E2BIG;
 	}
 
-	while (len < head_len + content_length) {
-		ssize_t n = zsock_recv(sock, &req[len], head_len + content_length - len, 0);
+	while (req_len < head_len + len) {
+		ssize_t n = zsock_recv(sock, &req[req_len], head_len + len - req_len, 0);
 
 		if (n <= 0) {
 			return -EIO;
 		}
-		len += (size_t)n;
+		req_len += (size_t)n;
 	}
-	req[head_len + content_length] = '\0';
+	req[head_len + len] = '\0';
 
 	*body_out = &req[head_len];
-	*body_len = content_length;
+	*body_len = len;
 
 	return 0;
 }
@@ -571,20 +664,155 @@ static const char *check_post_origin(void)
 	return NULL;
 }
 
+static void render_update_json(void)
+{
+	struct fw_update_info fi;
+
+	fw_update_get_info(&fi);
+	page_len = 0;
+	out("{\"state\":\"%s\",\"version\":\"%s\",\"size\":%u,\"received\":%u,"
+	    "\"result\":%d,\"confirmed\":%s,\"max_size\":%u}\n",
+	    fw_update_state_str(fi.state), fi.version, fi.size, fi.received, fi.result,
+	    fw_update_image_confirmed() ? "true" : "false", fw_update_max_size());
+}
+
+static void update_error(int sock, int err)
+{
+	switch (err) {
+	case -EINVAL:
+		send_text(sock, "400 Bad Request",
+			  "Not a complete MCUboot image. Use zephyr.signed.bin from the build.");
+		break;
+	case -EBADMSG:
+		send_text(sock, "400 Bad Request", "Checksum mismatch, the update was discarded.");
+		break;
+	case -EBUSY:
+		send_text(sock, "409 Conflict",
+			  "Not possible now: a stream is running or another update is in "
+			  "progress.");
+		break;
+	case -EFBIG:
+		send_text(sock, "413 Payload Too Large",
+			  "The image does not fit into the update slot.");
+		break;
+	default:
+		page_len = 0;
+		out("Writing the update failed (%d).\n", err);
+		send_response(sock, "500 Internal Server Error", "text/plain; charset=utf-8");
+		break;
+	}
+}
+
+/*
+ * POST /update?crc=<hex>: the raw image file as body. It is written in
+ * blocks of up to REQ_MAX bytes, reusing the request buffer; the first
+ * block holds the complete image header.
+ */
+static void handle_post_update(int sock)
+{
+	const char *line_end = strstr(req, "\r\n");
+	const char *q = strstr(req, "?crc=");
+	size_t total = content_length();
+	size_t have;
+	size_t done = 0;
+	uint32_t crc;
+	char *end;
+	int ret;
+
+	if (q == NULL || q > line_end) {
+		send_text(sock, "400 Bad Request", "Missing crc parameter.");
+		return;
+	}
+	crc = (uint32_t)strtoul(q + 5, &end, 16);
+	if (end == q + 5) {
+		send_text(sock, "400 Bad Request", "Invalid crc parameter.");
+		return;
+	}
+
+	ret = fw_update_begin(FW_UPDATE_SRC_WEB, (uint32_t)total, crc);
+	if (ret < 0) {
+		update_error(sock, ret);
+		return;
+	}
+
+	/* Body bytes that arrived together with the head */
+	have = MIN(req_len - head_len, total);
+	memmove(req, &req[head_len], have);
+
+	while (ret == 0 && done < total) {
+		while (have < REQ_MAX && done + have < total) {
+			ssize_t n = zsock_recv(sock, &req[have],
+					       MIN(REQ_MAX - have, total - done - have), 0);
+
+			if (n <= 0) {
+				LOG_WRN("Firmware upload aborted by the browser");
+				fw_update_abort(FW_UPDATE_SRC_WEB);
+				return;
+			}
+			have += (size_t)n;
+		}
+		ret = fw_update_write(FW_UPDATE_SRC_WEB, (uint32_t)done, (const uint8_t *)req,
+				      have);
+		done += have;
+		have = 0;
+	}
+	if (ret == 0) {
+		ret = fw_update_finish(FW_UPDATE_SRC_WEB);
+	}
+	if (ret < 0) {
+		update_error(sock, ret);
+		return;
+	}
+
+	render_update_json();
+	send_response(sock, "200 OK", "application/json");
+}
+
 static void handle_client(int sock)
 {
 	struct phenix_net_cfg cfg;
 	char *body;
 	size_t body_len;
 
-	if (read_request(sock, &body, &body_len) < 0) {
-		page_len = 0;
-		out("Bad request\n");
-		send_response(sock, "400 Bad Request", "text/plain");
+	if (read_head(sock) < 0) {
+		send_text(sock, "400 Bad Request", "Bad request");
 		return;
 	}
 
-	if (strncmp(req, "GET / ", 6) == 0 || strncmp(req, "GET /index.html ", 16) == 0) {
+	/* A browser reached a freshly installed image: it can receive the next update */
+	fw_update_image_ok();
+
+	/* The body of an update is streamed to the flash, not read into req */
+	if (strncmp(req, "POST /update?", 13) == 0 || strncmp(req, "POST /update ", 13) == 0) {
+		const char *reject = check_post_origin();
+
+		if (reject != NULL) {
+			char msg[160];
+
+			LOG_WRN("Firmware upload rejected: %s", reject);
+			snprintf(msg, sizeof(msg),
+				 "Rejected: %s. Open the web interface via its IP address or "
+				 "%s.local.",
+				 reject, PHX_MDNS_HOSTNAME);
+			send_text(sock, "403 Forbidden", msg);
+		} else {
+			handle_post_update(sock);
+		}
+		return;
+	}
+
+	if (read_body(sock, &body, &body_len) < 0) {
+		send_text(sock, "400 Bad Request", "Bad request");
+		return;
+	}
+
+	if (strncmp(req, "GET /update ", 12) == 0) {
+		send_data(sock, "200 OK", "text/html; charset=utf-8", update_page,
+			  sizeof(update_page) - 1U);
+	} else if (strncmp(req, "GET /update/status ", 19) == 0) {
+		render_update_json();
+		send_response(sock, "200 OK", "application/json");
+	} else if (strncmp(req, "GET / ", 6) == 0 || strncmp(req, "GET /index.html ", 16) == 0) {
 		config_store_get_net(&cfg);
 		render_page(&cfg, config_store_get_link(), NULL, false);
 		send_response(sock, "200 OK", "text/html; charset=utf-8");

@@ -29,3 +29,4 @@ manifest:
           - cmsis
           - cmsis_6
           - hal_nxp
+          - mcuboot

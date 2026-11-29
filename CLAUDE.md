@@ -23,6 +23,7 @@ web interface or console and applied at boot); a SoapySDR module
 | `common/include/phenix1255/protocol.h` | Wire protocol shared by firmware and host |
 | `soapy/` | SoapySDR module, test programs in `soapy/tests/` (C++17, libusb optional) |
 | `tools/phx_client.py` | Protocol test client, Ethernet only (Python stdlib only) |
+| `tools/phx_update.py` | Firmware update over USB (pyusb) or Ethernet (stdlib) |
 | `tools/logo_to_c.py` | Generates `firmware/src/display/splash_logo.c` from the logo PNG (needs Pillow, not needed for the build) |
 | `tools/display_gif.py` | Records the front panel over the console and renders `_doc/images/front_panel.gif` (needs pyserial and Pillow) |
 | `patches/` | Patches for TETRA-Bluestation and FlowStation (`git apply` format) |
@@ -41,9 +42,16 @@ Firmware (west workspace or existing one with `ZEPHYR_BASE` set, see
 [building.md](_doc/building.md)):
 
 ```sh
-west build -b frdm_mcxn947/mcxn947/cpu0 -d build/firmware firmware   # add -p always for pristine
-west flash -d build/firmware                                         # LinkServer in PATH
+west build --sysbuild -b frdm_mcxn947/mcxn947/cpu0 -d build/firmware firmware   # add -p always for pristine
+west flash -d build/firmware                                         # MCUboot + app, LinkServer in PATH
+tools/phx_update.py build/firmware/firmware/zephyr/zephyr.signed.bin   # update without debugger
 ```
+
+Sysbuild builds MCUboot (`build/firmware/mcuboot/`) and the application
+(`build/firmware/firmware/`); the update file is `zephyr.signed.bin`. An
+update is installed only after a confirmation on the front panel; never
+script *Yes* in that dialog (or `phenix fw accept`) without the user's
+consent, see [update.md](firmware/src/update/_doc/update.md).
 
 SoapySDR module:
 
@@ -174,8 +182,16 @@ must not be changed without a hardware test.
   matched `shell/shell_cmds.c` to Zephyr's `subsys/shell/shell_cmds.c` and
   left 17 KB in SRAM A..H). Check the memory report after every firmware
   change.
-- **Settings:** NVS in its own 64 KB internal-flash partition at 0x1F0000;
-  there are no MCUboot partitions.
+- **Flash layout** (`firmware/boards/phenix_flash.dtsi`, shared with
+  MCUboot via `firmware/sysbuild/mcuboot.overlay`): MCUboot 64 KB at 0,
+  slot 0 and slot 1 960 KB each at 0x10000 and 0x100000, settings (NVS)
+  64 KB at 0x1F0000. The settings offset must not move (stored settings).
+  MCUboot runs in *swap using offset* mode with hash only, no signature.
+- **CRC:** `CONFIG_CRC_HW_HANDLER=n`; the hardware CRC handler gave a
+  different CRC-32 than `zlib.crc32` when computed over several chunks.
+- **Long flash jobs must yield:** flash programming keeps the CPU busy; a web
+  upload without the 1 ms sleep per 8 KB in `update/fw_update.c` starved the
+  watchdog feeder and reset the board.
 - **Network RX thread preemptive below the RX pump** (`prj.conf`,
   `CONFIG_NET_TC_THREAD_PREEMPTIVE`, base priority 5): the default cooperative
   `rx_q` thread processes a burst of incoming TX packets in one go and starves
@@ -183,11 +199,12 @@ must not be changed without a hardware test.
 - **Flash caches:** the Zephyr MCXN flash driver leaves `NVM_CTRL[CLR_FLASH_CACHE]`
   and `LPCAC_CTRL[CLR_LPCAC]` set after every program/erase, which keeps both
   caches off until reset (Ethernet streaming then loses ~60 % of RX samples).
-  `config/config_store.c` clears them after every flash operation; any new flash
-  write must do the same. Flash operations lock interrupts (a sector erase
-  about 1 ms), so `config_store` refuses writes with `-EBUSY` while a stream
-  runs; display and gain saves are deferred, web and menu stop the stream
-  first, the console refuses.
+  `config_store_release_flash_caches()` clears them after every flash
+  operation; any new flash write must call it. MCUboot leaves them set after
+  an update too, so `fw_update_init()` clears them at start-up. Flash
+  operations lock interrupts (a sector erase about 1 ms), so `config_store`
+  refuses writes with `-EBUSY` while a stream runs; display and gain saves are deferred, web and menu stop the stream
+  first, the console and a firmware update refuse.
 - **TX refill block index** is derived from the RX counter in the TX DMA
   interrupt, not counted per interrupt: a 1 ms interrupt lock merged four
   TX half events into one, invisible in the ring position, and shifted all

@@ -33,6 +33,11 @@ with the same sequence number. Notable behaviour:
 - `STREAM_TX` enable switches on PA_EN and, if allowed by `SET_TX_OUTPUT`,
   the SX1255 TX driver; disable switches both off and clears the TX buffer.
 - `SET_RATE` returns `EBUSY` while a stream runs.
+- `FW_BEGIN`, `FW_DATA`, `FW_END`, `FW_STATUS`, `FW_ABORT` pass the firmware
+  update to the update module ([update.md](../../update/_doc/update.md)) as
+  source "host". The end of the session aborts a transfer of the session.
+- `HELLO` confirms a running test image after an update: a host that
+  reached the new firmware shows that the next update is possible.
 - A stream fault (SAI FIFO error) switches the PA off in the stream module;
   the control module then marks the streams stopped, switches TX off once
   more, lights the red LED and sends the events "stream stopped" and "PA
@@ -41,7 +46,8 @@ with the same sequence number. Notable behaviour:
 
 ## Reboot
 
-`control_reboot()` is used by the web interface and the front panel menu.
+`control_reboot()` is used by the web interface, the front panel menu and
+an accepted firmware update.
 It closes the session (the host sees the session end), switches the PA off,
 optionally erases the settings partition (factory reset) and reboots after a
 short delay that lets the TCP close and the log output complete.

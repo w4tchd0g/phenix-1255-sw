@@ -80,6 +80,11 @@ enum phx_opcode {
 	PHX_OP_WRITE_REG = 0x21,     /* Raw SX1255 register write */
 	PHX_OP_STREAM_RX = 0x30,     /* Enable/disable RX sample packets */
 	PHX_OP_STREAM_TX = 0x31,     /* Enable/disable TX (PA_EN, TX driver) */
+	PHX_OP_FW_BEGIN = 0x40,      /* Start a firmware update */
+	PHX_OP_FW_DATA = 0x41,       /* Next chunk of the firmware image */
+	PHX_OP_FW_END = 0x42,        /* Check the image, ask for confirmation on the device */
+	PHX_OP_FW_STATUS = 0x43,     /* State of the firmware update */
+	PHX_OP_FW_ABORT = 0x44,      /* Abort a firmware transfer */
 	PHX_OP_EVENT = 0x7F,         /* Unsolicited device to host message */
 };
 
@@ -101,13 +106,19 @@ struct phx_resp_status {
 /* Status codes (negative errno values, fixed across platforms) */
 enum phx_status_code {
 	PHX_OK = 0,
+	PHX_EPERM = -1,
 	PHX_EIO = -5,
 	PHX_EAGAIN = -11,
 	PHX_EBUSY = -16,
 	PHX_ENODEV = -19,
 	PHX_EINVAL = -22,
+	PHX_EFBIG = -27,
 	PHX_ERANGE = -34,
+	PHX_EBADMSG = -77,
+	PHX_ECONNABORTED = -113,
+	PHX_ETIMEDOUT = -116,
 	PHX_ENOTSUP = -134,
+	PHX_ECANCELED = -140,
 };
 
 /* HELLO request */
@@ -230,6 +241,50 @@ struct phx_reg_req {
 struct phx_stream_resp {
 	int64_t counter;  /* Sample counter when the command was executed */
 } PHX_PACKED;
+
+/*
+ * Firmware update. The image is a signed MCUboot image (zephyr.signed.bin,
+ * hash only). FW_BEGIN announces size and CRC-32 (IEEE 802.3, as zlib), the
+ * chunks follow in order, FW_END checks the image in the flash and asks for
+ * a confirmation on the front panel. The host polls FW_STATUS (it also
+ * keeps the link alive) until the state leaves PHX_FW_CONFIRM; after
+ * PHX_FW_INSTALLING the device reboots and MCUboot installs the image.
+ */
+#define PHX_FW_VERSION_LEN 32
+
+struct phx_fw_begin_req {
+	uint32_t size;  /* Bytes of the image file */
+	uint32_t crc32; /* CRC-32 of the whole file */
+} PHX_PACKED;
+
+/* FW_DATA: followed by 1..PHX_FW_MAX_CHUNK image bytes */
+struct phx_fw_data_req {
+	uint32_t offset; /* Must equal the number of bytes sent before */
+} PHX_PACKED;
+
+#define PHX_FW_MAX_CHUNK (PHX_CTRL_MAX_PAYLOAD - sizeof(struct phx_fw_data_req))
+
+enum phx_fw_state {
+	PHX_FW_IDLE = 0,
+	PHX_FW_RECEIVING = 1,  /* Chunks are written to the update slot */
+	PHX_FW_CONFIRM = 2,    /* Image checked, waiting for the front panel */
+	PHX_FW_INSTALLING = 3, /* Accepted, the device reboots shortly */
+	PHX_FW_REJECTED = 4,   /* Declined or not answered in time */
+	PHX_FW_FAILED = 5,     /* See result */
+};
+
+/* FW_END and FW_STATUS response (after phx_resp_status) */
+struct phx_fw_status {
+	uint8_t state;     /* enum phx_fw_state */
+	uint8_t confirmed; /* 1: running image confirmed, 0: test image that may revert */
+	uint16_t reserved;
+	int32_t result;    /* 0 or the enum phx_status_code of the last failure */
+	uint32_t size;     /* Image size announced by FW_BEGIN */
+	uint32_t received; /* Bytes written so far */
+	uint32_t max_size; /* Largest image the update slot holds */
+	char version[PHX_FW_VERSION_LEN]; /* Version of the received image, NUL terminated */
+} PHX_PACKED;
+PHX_STATIC_ASSERT(sizeof(struct phx_fw_status) == 52, "phx_fw_status size");
 
 /* EVENT (device to host, seq 0, no response) */
 enum phx_event_code {

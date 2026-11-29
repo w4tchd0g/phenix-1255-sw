@@ -10,9 +10,11 @@ Zephyr application for the FRDM-MCXN947, target
 ```
 firmware/
 ├── _doc/           this document
-├── boards/         devicetree overlay: pins, SAI1, LPSPI1, LPI2C3, flash partitions
+├── boards/         devicetree overlay: pins, SAI1, LPSPI1, LPI2C3; phenix_flash.dtsi: flash partitions
 ├── dts/bindings/   binding for the SX1255 node (semtech,sx1255)
-├── prj.conf        Kconfig: network, USB, settings, shell, thread priorities
+├── sysbuild.conf   MCUboot as bootloader (swap using offset, hash only)
+├── sysbuild/       MCUboot devicetree overlay (same flash partitions)
+├── prj.conf        Kconfig: network, USB, settings, shell, firmware update, thread priorities
 ├── CMakeLists.txt  sources, SRAMX relocation, MCUX SAI/eDMA drivers
 ├── VERSION         firmware version
 └── src/
@@ -31,6 +33,7 @@ firmware/
 | `usb/` | `transport_usb.c` | HS USB vendor function with bulk endpoints | [usb.md](../src/usb/_doc/usb.md) |
 | `display/` | `display_ui.c`, `display_fb.c`, `splash_logo.c` | Front panel: OLED start screen, status pages, menu, buttons | [display.md](../src/display/_doc/display.md) |
 | `shell/` | `shell_commands.c` | Console commands for diagnostics | [shell.md](../src/shell/_doc/shell.md) |
+| `update/` | `fw_update.c` | Firmware update into MCUboot slot 1, confirmation on the front panel, confirmation of a test image | [update.md](../src/update/_doc/update.md) |
 
 Headers are included with their module folder (`#include "stream/stream.h"`);
 `firmware/src` and `common/include` are the include directories. The wire
@@ -39,14 +42,21 @@ protocol shared with the host is in
 
 ## Start-up
 
+0. MCUboot starts from offset 0, installs a confirmed update or reverts an
+   unconfirmed test image if one is pending, checks the SHA-256 hash of
+   slot 0 and jumps to the application
+   ([update.md](../src/update/_doc/update.md)). PA_EN is not driven during
+   this time (high impedance, PA off by the gate pull-up).
 1. `EARLY` init level: PA_EN is driven inactive before clock setup and before
    any driver ([board.md](../src/board/_doc/board.md#pa-enable)).
 2. `main()`: hardware variant from the HW_ID jumpers. On unsupported
    hardware the start-up stops here; only the console runs, the front panel
    shows an error screen and the red LED of the FRDM-MCXN947 blinks
    ([board.md](../src/board/_doc/board.md#hardware-variant)).
-3. Board I/O, watchdog (LED2 blinks slowly after a watchdog reset), factory reset check (SW2), settings, SX1255 (433.92 MHz, 600 kHz,
-   manual gains if selected), stream, control and RX pump.
+3. Board I/O, watchdog (LED2 blinks slowly after a watchdog reset),
+   firmware image state (releases the flash caches that MCUboot left
+   cleared), factory reset check (SW2), settings, SX1255 (433.92 MHz,
+   600 kHz, manual gains if selected), stream, control and RX pump.
 4. Ethernet is always configured and the web interface and the front panel
    are started, independent of the host link.
 5. Depending on the stored host link (default HS USB,
@@ -89,13 +99,15 @@ PA_EN is driven off as early as possible during boot and is switched on only
 by `STREAM_TX`. It is switched off immediately on `STREAM_TX` off, stream
 stop, SAI FIFO errors, session end (TCP close, USB reset, deconfiguration,
 suspend or VBUS loss, link timeout of 1 s) and before the web interface or
-the front panel menu save settings or reboot (`control_shutdown()`,
-`control_reboot()`). Switching TX on and stopping the stream share a lock,
+the front panel menu save settings or reboot and before an accepted firmware
+update reboots (`control_shutdown()`, `control_reboot()`). A firmware update
+runs only while no stream runs. Switching TX on and stopping the stream share a lock,
 so a stream fault during `STREAM_TX` cannot leave the PA on. The watchdog resets
 the MCU if the system hangs; the reset ends any transmission and the early
 boot code drives PA_EN off again. While the MCU is in reset, PA_EN is high
 impedance and the pull-up on the PA gate of phenix-1255-hw keeps the PA off
-(see [board.md](../src/board/_doc/board.md#pa-enable)).
+(see [board.md](../src/board/_doc/board.md#pa-enable)); the same holds while
+MCUboot runs, which does not configure the pin.
 
 Every new error or link-loss path must switch the PA off immediately.
 
@@ -119,12 +131,17 @@ the memory report after every change (RAM about 94 %, SRAMX about 47 %).
 
 ### Flash
 
-MCUboot is not used. The internal flash (2 MB) is split into:
+The internal flash (2 MB, 8 KB sectors) is split into
+(`boards/phenix_flash.dtsi`, shared by the application and MCUboot):
 
-| Partition | Offset | Size |
-|---|---|---|
-| code | 0x000000 | 1984 KB |
-| settings (NVS) | 0x1F0000 | 64 KB |
+| Partition | Offset | Size | Content |
+|---|---|---|---|
+| mcuboot | 0x000000 | 64 KB | Bootloader (about 47 KB) |
+| image-0 (slot 0) | 0x010000 | 960 KB | Running application (about 370 KB) |
+| image-1 (slot 1) | 0x100000 | 960 KB | Received update, or the previous image after an update |
+| settings (NVS) | 0x1F0000 | 64 KB | Settings |
 
-The settings partition and the flash cache handling are described in
-[config.md](../src/config/_doc/config.md).
+Firmware without MCUboot used the same settings offset, so a board keeps
+its settings when MCUboot is installed with the debugger. The settings and the flash cache
+handling are described in [config.md](../src/config/_doc/config.md), the
+image slots in [update.md](../src/update/_doc/update.md).

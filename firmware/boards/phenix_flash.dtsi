@@ -1,0 +1,42 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Phenix-1255 contributors
+ *
+ * Internal flash layout, shared by the application and MCUboot
+ * (sysbuild/mcuboot.overlay); both must use the same partitions.
+ *
+ * Slot 0 holds the running image, slot 1 receives an update. All
+ * partitions start on an 8 KB sector. Firmware without MCUboot used the
+ * same settings offset, so a board keeps its settings when MCUboot is
+ * installed.
+ */
+
+&flash {
+	/delete-node/ partitions;
+
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		boot_partition: partition@0 {
+			label = "mcuboot";
+			reg = <0x00000000 DT_SIZE_K(64)>;
+		};
+
+		slot0_partition: partition@10000 {
+			label = "image-0";
+			reg = <0x00010000 DT_SIZE_K(960)>;
+		};
+
+		slot1_partition: partition@100000 {
+			label = "image-1";
+			reg = <0x00100000 DT_SIZE_K(960)>;
+		};
+
+		settings_partition: partition@1f0000 {
+			label = "settings";
+			reg = <0x001f0000 DT_SIZE_K(64)>;
+		};
+	};
+};

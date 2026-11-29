@@ -88,14 +88,15 @@ jobs:
         working-directory: phenix-1255-sw
         run: |
           set -o pipefail
-          west build -p always -b frdm_mcxn947/mcxn947/cpu0 -d build/firmware firmware \
-            -- -DCONFIG_COMPILER_WARNINGS_AS_ERRORS=y 2>&1 | tee build-firmware.log
+          west build --sysbuild -p always -b frdm_mcxn947/mcxn947/cpu0 -d build/firmware \
+            firmware -- -DCONFIG_COMPILER_WARNINGS_AS_ERRORS=y \
+            -Dmcuboot_CONFIG_COMPILER_WARNINGS_AS_ERRORS=y 2>&1 | tee build-firmware.log
 
       - name: Memory report
         working-directory: phenix-1255-sw
         run: |
           {
-            echo "### Firmware memory usage"
+            echo "### Firmware memory usage (MCUboot, then application)"
             echo '```'
             grep -A4 "Memory region" build-firmware.log | grep -v "default"
             echo '```'
@@ -106,9 +107,10 @@ jobs:
         with:
           name: firmware-${{ github.sha }}
           path: |
-            phenix-1255-sw/build/firmware/zephyr/zephyr.bin
-            phenix-1255-sw/build/firmware/zephyr/zephyr.elf
-            phenix-1255-sw/build/firmware/zephyr/zephyr.map
+            phenix-1255-sw/build/firmware/firmware/zephyr/zephyr.signed.bin
+            phenix-1255-sw/build/firmware/firmware/zephyr/zephyr.elf
+            phenix-1255-sw/build/firmware/firmware/zephyr/zephyr.map
+            phenix-1255-sw/build/firmware/mcuboot/zephyr/zephyr.bin
           retention-days: 30
           if-no-files-found: error
 
@@ -142,4 +144,6 @@ jobs:
           grep -q "Available factories.*phenix-1255" soapy-info.txt
 
       - name: Check the Python tools
-        run: python3 -m py_compile tools/phx_client.py tools/logo_to_c.py tools/display_gif.py
+        run: >
+          python3 -m py_compile tools/phx_client.py tools/phx_update.py tools/logo_to_c.py
+          tools/display_gif.py

@@ -57,6 +57,7 @@ dummy load on the TX output and on the PA output.
 | [`phx_soapy_test`](../soapy/tests/_doc/tests.md#phx_soapy_test) `tone` | both | yes | Timed TX in 1.5 ms blocks, tone in the RX stream |
 | [`phx_loopback_test`](../soapy/tests/_doc/tests.md#phx_loopback_test) | both | yes | Burst at sample *N* always at the same RX position |
 | [`tools/phx_client.py`](../tools/_doc/phx_client.md) | Ethernet | `tone`, `burst`, `late`, `timeout` | Protocol: late/early TX, bursts, link timeout |
+| [`tools/phx_update.py`](../tools/_doc/phx_update.md) | both | no | Firmware update over the control channel |
 
 ### Recommended run
 
@@ -99,6 +100,30 @@ Expected results:
 | Flash write while streaming | `stream start`, `phenix config set link usb`, `stream stop` | Refused with `Not saved: stream running`; saved after `stream stop` |
 | Web save while streaming | `stream start`, save the unchanged form in the web interface | `Saved`, the device reboots (stream stopped before the write) |
 | Web requests from other sites | `POST /config` with `Origin: http://example.com`, with `Host: example.com`, and with a 1900-byte header plus `Content-Length: 1024` | `403`, `403`, `400`; the device keeps running |
+
+## Firmware update
+
+An image with a different MCUboot version is needed to see the change, e.g.
+a second build with
+`-- -Dfirmware_CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION=\"0.1.0+1\"` in another
+build directory. Procedure and states:
+[update.md](../firmware/src/update/_doc/update.md).
+
+| Test | Procedure | Expected |
+|---|---|---|
+| Install over HS USB | `phx_update.py <image>`, confirm on the front panel (Right, OK) | Tool prints the new version as confirmed; console: MCUboot `Swap type: test`, then `Running firmware confirmed` at the reconnection; `phenix fw` shows the new image version |
+| Reject | Upload with `phx_update.py`, answer *No* (or long press of OK) | Tool exits with `rejected on the device`; firmware unchanged |
+| Update LED | Watch LED1 during an upload and the question, then reject | On while receiving, fast blinking while waiting for the answer, back to the network state (e.g. off with a static address) afterwards |
+| Not answered | Upload, wait 120 s | `not confirmed in time`, display shows the result, firmware unchanged |
+| Ethernet | Host link Ethernet, `phx_update.py --host <address> <image>`, reject | Same as over HS USB |
+| Web | Drop the image on `/update`, confirm on the front panel | Page shows the progress, the question, the reboot and finally the new version |
+| Revert | Upload with `curl` (no browser open), confirm, after the reboot `phenix fw` (test image), then `kernel reboot cold` | MCUboot `Swap type: revert`, the previous image runs and is confirmed |
+| Wrong file | Upload `zephyr.bin` instead of `zephyr.signed.bin` | Refused at once (`400`, tool: `not an MCUboot image`) |
+| Wrong checksum | `curl --data-binary @<image> "http://<address>/update?crc=1234"` | `400 Checksum mismatch`, firmware unchanged |
+| Other site | Upload with `Origin: http://example.com` | `403` |
+| Streaming | Start `phx_soapy_test rx`, then upload over the web interface | `409`, the stream is not disturbed |
+| Settings | After an installation: `phenix config show` | Settings unchanged |
+| RX after the swap | `phx_soapy_test rx` right after an installation, over HS USB and Ethernet | `PASS` at the full rate (flash caches released after MCUboot wrote the flash) |
 
 ## Front panel
 

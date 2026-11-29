@@ -15,9 +15,11 @@ Every module documents itself in its own `_doc` folder.
 | Module | Path | Documentation |
 |---|---|---|
 | Firmware | `firmware/` | [firmware.md](../firmware/_doc/firmware.md): structure, threads, memory, PA safety, with links to the firmware modules |
+| Bootloader | MCUboot, `firmware/sysbuild*` | [update.md](../firmware/src/update/_doc/update.md): firmware update without a debugger |
 | Wire protocol | `common/include/phenix1255/protocol.h` | [protocol.md](../common/_doc/protocol.md) |
 | SoapySDR module | `soapy/` | [soapy.md](../soapy/_doc/soapy.md) |
 | Test programs | `soapy/tests/` | [tests.md](../soapy/tests/_doc/tests.md) |
+| Firmware update tool | `tools/` | [phx_update.md](../tools/_doc/phx_update.md) |
 | Protocol test client | `tools/` | [phx_client.md](../tools/_doc/phx_client.md) |
 | Logo converter for the start screen | `tools/` | [logo_to_c.md](../tools/_doc/logo_to_c.md) |
 | Front panel recording as GIF | `tools/` | [display_gif.md](../tools/_doc/display_gif.md) |

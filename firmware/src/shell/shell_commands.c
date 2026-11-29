@@ -12,6 +12,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/shell/shell.h>
+#include <zephyr/app_version.h>
 
 #include "board/board_io.h"
 #include "board/hw_id.h"
@@ -24,6 +25,7 @@
 #include "radio/sx1255_regs.h"
 #include "stream/sample_io.h"
 #include "stream/stream.h"
+#include "update/fw_update.h"
 
 static void print_net_cfg(const struct shell *sh, const struct phenix_net_cfg *cfg)
 {
@@ -454,12 +456,98 @@ SHELL_STATIC_SUBCMD_SET_CREATE(sub_display,
 	SHELL_CMD(dump, NULL, "Print the current display content", cmd_display_dump),
 	SHELL_SUBCMD_SET_END);
 
+/* Firmware update */
+
+static int cmd_fw_status(const struct shell *sh, size_t argc, char **argv)
+{
+	struct fw_update_info fi;
+
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+
+	fw_update_get_info(&fi);
+	shell_print(sh, "running:  %s, image %s (%s)", APP_VERSION_EXTENDED_STRING,
+		    fw_update_running_version(),
+		    fw_update_image_confirmed() ? "confirmed" : "test image, reverts at reset");
+	shell_print(sh, "update:   %s", fw_update_state_str(fi.state));
+	if (fi.state != FW_UPDATE_IDLE) {
+		shell_print(sh, "image:    %s, %u of %u bytes", fi.version[0] ? fi.version : "-",
+			    fi.received, fi.size);
+	}
+	if (fi.result != 0) {
+		shell_print(sh, "result:   %d", fi.result);
+	}
+	shell_print(sh, "max size: %u bytes", fw_update_max_size());
+
+	return 0;
+}
+
+/*
+ * The console needs physical access to the board like the front panel, so
+ * it may answer the confirmation as well (boards without display).
+ */
+static int cmd_fw_accept(const struct shell *sh, size_t argc, char **argv)
+{
+	int ret;
+
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+
+	ret = fw_update_accept();
+	if (ret == -EPERM) {
+		shell_error(sh, "No update waits for a confirmation");
+	} else if (ret < 0) {
+		shell_error(sh, "Failed (%d)", ret);
+	} else {
+		shell_print(sh, "Accepted, rebooting to install");
+	}
+
+	return ret;
+}
+
+static int cmd_fw_reject(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+
+	if (fw_update_reject() < 0) {
+		shell_error(sh, "No update waits for a confirmation");
+		return -EPERM;
+	}
+	shell_print(sh, "Rejected");
+
+	return 0;
+}
+
+static int cmd_fw_confirm(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+
+	fw_update_image_ok();
+	if (!fw_update_image_confirmed()) {
+		shell_error(sh, "Not confirmed (stream running?)");
+		return -EBUSY;
+	}
+	shell_print(sh, "Running firmware is confirmed");
+
+	return 0;
+}
+
+SHELL_STATIC_SUBCMD_SET_CREATE(sub_fw,
+	SHELL_CMD(status, NULL, "Show running image and update state", cmd_fw_status),
+	SHELL_CMD(accept, NULL, "Install the received update (reboots)", cmd_fw_accept),
+	SHELL_CMD(reject, NULL, "Discard the received update", cmd_fw_reject),
+	SHELL_CMD(confirm, NULL, "Confirm the running test image", cmd_fw_confirm),
+	SHELL_SUBCMD_SET_END);
+
 SHELL_STATIC_SUBCMD_SET_CREATE(sub_phenix,
 	SHELL_CMD(wdt_test, NULL, "Stop feeding the watchdog (provokes a reset)", cmd_wdt_test),
 	SHELL_CMD(status, NULL, "Show device status", cmd_status),
 	SHELL_CMD(config, &sub_config, "Persistent configuration", NULL),
 	SHELL_CMD(display, &sub_display, "Front panel display", cmd_display_status),
 	SHELL_CMD(gain, &sub_gain, "RX/TX gain source and manual gains", cmd_gain_status),
+	SHELL_CMD(fw, &sub_fw, "Firmware update", cmd_fw_status),
 	SHELL_CMD_ARG(led, NULL, "Set LED mode: <err|info|ok> <off|on|slow|fast>", cmd_led, 3,
 		      0),
 	SHELL_SUBCMD_SET_END);
