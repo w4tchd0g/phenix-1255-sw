@@ -199,6 +199,12 @@ Every sample packet has a 32-byte header followed by `count` CS16 samples
 | 24 | i64 | timestamp | Sample counter of the first sample |
 | 32 | cs16[count] | samples | |
 
+The counters in RX headers are cumulative within a part of the session:
+`rx_dropped` from the session start, `tx_late` and `tx_early` from the start
+of the device stream (the first `STREAM_RX` or `STREAM_TX` after both were
+off). A host that computes increments treats a value below the last one seen
+as a restart from 0.
+
 The maximum packet size is 32 + 360 × 4 = 1472 bytes, the largest UDP payload
 without IP fragmentation on a 1500-byte MTU. On USB each sample packet is one
 bulk transfer with the same termination rule as control messages.

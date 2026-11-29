@@ -153,9 +153,9 @@ code or docs touching the USB IDs must keep this explanation
 These were found on hardware and look like they could be "simplified". They
 must not be changed without a hardware test.
 
-- **Zephyr is pinned to v4.5.0-rc3** in `west.yml`; older ENET-QOS drivers
-  drop TX frames while the transmitter is busy. Move to v4.5.0 final when
-  released, nothing older.
+- **Zephyr is pinned to v4.5.0** in `west.yml`; versions before v4.5.0-rc3
+  have ENET-QOS drivers that drop TX frames while the transmitter is busy.
+  Never move to anything older.
 - **`CONFIG_SPI_NXP_LPSPI_DMA=n`:** LPSPI DMA fails on multi-buffer transfers.
 - **eDMA position:** `EDMA_GetRemainingMajorLoopCount()` returns 0 while DONE
   is set in circular mode; the sample counter reads CITER directly

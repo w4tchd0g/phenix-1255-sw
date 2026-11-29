@@ -22,8 +22,8 @@ manifest:
   projects:
     - name: zephyr
       remote: zephyrproject-rtos
-      # v4.5.0-rc3
-      revision: 76280bce2a050376d57e14240687b5c283dea0e7
+      # v4.5.0
+      revision: 41d10b59730406bbab4ca9f1fbbe9e96aafb4966
       import:
         name-allowlist:
           - cmsis

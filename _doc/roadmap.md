@@ -12,9 +12,8 @@ they belong to.
   current draw.
 - **USB power** – set `bMaxPower` from the measured current draw
   ([usb.md](../firmware/src/usb/_doc/usb.md#usb-identification)).
-- **Zephyr v4.5.0** – move `west.yml` from v4.5.0-rc3 to the final
-  release once it is out, then run the full test procedure in
-  [testing.md](testing.md).
+- **Zephyr v4.5.0** – run the full test procedure in
+  [testing.md](testing.md) on the v4.5.0 release.
 - **Front panel** – test operation without a display and in HS USB mode
   with a display.
 - **DHCP** – test the DHCP client against a real DHCP server; so far only

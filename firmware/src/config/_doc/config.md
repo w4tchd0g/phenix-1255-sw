@@ -54,7 +54,7 @@ of the front panel show the link in use together with the stored one.
 
 ## Flash caches
 
-The flash driver of Zephyr v4.5.0-rc3 invalidates the flash cache and the
+The flash driver of Zephyr v4.5.0 invalidates the flash cache and the
 LPCAC code cache after every program and erase operation but leaves the
 clear bits (`NVM_CTRL[CLR_FLASH_CACHE]`, `LPCAC_CTRL[CLR_LPCAC]`) set, which
 holds both caches cleared. The code then runs uncached until the next reset;

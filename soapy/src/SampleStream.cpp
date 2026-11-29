@@ -26,6 +26,16 @@ constexpr double MAX_EXTRAPOLATION_S = 0.1;
 // Device counter warnings are logged at most once per interval
 constexpr auto COUNTER_LOG_INTERVAL = std::chrono::seconds(1);
 
+// The device clears tx_late and tx_early when its stream restarts and
+// rx_dropped when a session opens, so a smaller value is a restart from 0,
+// not 2^32 new events.
+uint32_t counterDelta(uint32_t value, uint32_t &seen)
+{
+    const uint32_t delta = value >= seen ? value - seen : value;
+    seen = value;
+    return delta;
+}
+
 constexpr float CS16_SCALE = 32767.0f;
 
 void toCs16(const void *src, SampleFormat fmt, size_t offset, phx_cs16 *dst, size_t n)
@@ -124,34 +134,40 @@ void SampleStream::rxStop()
 
 void SampleStream::checkDeviceCounters(const phx_sample_hdr &hdr)
 {
-    static Clock::time_point lastLog;
-    const auto now = Clock::now();
+    // Deltas are taken from every header, not only when a warning is due:
+    // a restart from 0 is only recognisable while the new value is still
+    // below the last one seen. Totals are summed here because the device
+    // values restart with every stream.
+    _rxDropped.add(counterDelta(hdr.rx_dropped, _devRxDropped));
+    _txLate.add(counterDelta(hdr.tx_late, _devTxLate));
+    _txEarly.add(counterDelta(hdr.tx_early, _devTxEarly));
 
-    if (now - lastLog < COUNTER_LOG_INTERVAL)
+    const auto now = Clock::now();
+    if (now - _lastCounterLog < COUNTER_LOG_INTERVAL)
         return;
 
-    if (hdr.rx_dropped != _devRxDropped) {
+    if (_rxDropped.pending != 0) {
         SoapySDR::logf(SOAPY_SDR_WARNING,
-                       "Phenix-1255: device dropped %u RX samples (total %u)",
-                       hdr.rx_dropped - _devRxDropped, hdr.rx_dropped);
-        _devRxDropped = hdr.rx_dropped;
-        lastLog = now;
+                       "Phenix-1255: device dropped %llu RX samples (total %llu)",
+                       _rxDropped.pending, _rxDropped.total);
+        _rxDropped.pending = 0;
+        _lastCounterLog = now;
     }
-    if (hdr.tx_late != _devTxLate) {
+    if (_txLate.pending != 0) {
         SoapySDR::logf(SOAPY_SDR_WARNING,
-                       "Phenix-1255: %u TX packets arrived too late and were discarded "
-                       "(total %u)",
-                       hdr.tx_late - _devTxLate, hdr.tx_late);
-        _devTxLate = hdr.tx_late;
-        lastLog = now;
+                       "Phenix-1255: %llu TX packets arrived too late and were discarded "
+                       "(total %llu)",
+                       _txLate.pending, _txLate.total);
+        _txLate.pending = 0;
+        _lastCounterLog = now;
     }
-    if (hdr.tx_early != _devTxEarly) {
+    if (_txEarly.pending != 0) {
         SoapySDR::logf(SOAPY_SDR_WARNING,
-                       "Phenix-1255: %u TX packets were too far ahead and were discarded "
-                       "(total %u)",
-                       hdr.tx_early - _devTxEarly, hdr.tx_early);
-        _devTxEarly = hdr.tx_early;
-        lastLog = now;
+                       "Phenix-1255: %llu TX packets were too far ahead and were discarded "
+                       "(total %llu)",
+                       _txEarly.pending, _txEarly.total);
+        _txEarly.pending = 0;
+        _lastCounterLog = now;
     }
 }
 

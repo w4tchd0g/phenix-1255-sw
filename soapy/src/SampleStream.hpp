@@ -94,10 +94,24 @@ private:
     int64_t _lastEnd = -1;
     Clock::time_point _lastArrival;
 
-    // Device counters seen in RX headers
+    // Device counters seen in RX headers, and their sums since the stream
+    // object was created (unsigned long long matches the %llu log format)
+    struct CounterSum {
+        unsigned long long pending = 0; // not logged yet
+        unsigned long long total = 0;
+        void add(uint32_t delta)
+        {
+            pending += delta;
+            total += delta;
+        }
+    };
     uint32_t _devRxDropped = 0;
     uint32_t _devTxLate = 0;
     uint32_t _devTxEarly = 0;
+    CounterSum _rxDropped;
+    CounterSum _txLate;
+    CounterSum _txEarly;
+    Clock::time_point _lastCounterLog;
 
     // TX packet queue
     std::mutex _txMutex;

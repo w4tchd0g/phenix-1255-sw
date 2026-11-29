@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/w4tchd0g/phenix-1255-sw/actions/workflows/build.yml"><img src="https://github.com/w4tchd0g/phenix-1255-sw/actions/workflows/build.yml/badge.svg?branch=develop" alt="Build status"></a>
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT">
-  <img src="https://img.shields.io/badge/Zephyr-v4.5.0--rc3-6e40c9" alt="Zephyr v4.5.0-rc3">
+  <img src="https://img.shields.io/badge/Zephyr-v4.5.0-6e40c9" alt="Zephyr v4.5.0">
   <img src="https://img.shields.io/badge/hosts-Linux%20%7C%20macOS-555" alt="Hosts: Linux and macOS">
   <img src="https://img.shields.io/badge/SoapySDR-phenix--1255-2e7d32" alt="SoapySDR driver phenix-1255">
 </p>
@@ -66,7 +66,7 @@ timing-critical driver, not the base station software.
 > board or another SX1255 board built the same way is therefore usable as
 > well, with a reduced feature set (see
 > [hardware.md](_doc/hardware.md#µcell-and-compatible-boards)). The Zephyr revision is pinned
-> to v4.5.0-rc3 until v4.5.0 is released. Open points:
+> to v4.5.0. Open points:
 > [roadmap.md](_doc/roadmap.md).
 
 > [!IMPORTANT]

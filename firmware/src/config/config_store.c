@@ -70,7 +70,7 @@ struct link_record {
 } __packed;
 
 /*
- * The MCXN flash driver (soc_flash_mcux.c, Zephyr v4.5.0-rc3) invalidates
+ * The MCXN flash driver (soc_flash_mcux.c, Zephyr v4.5.0) invalidates
  * the flash cache and the LPCAC code cache after every program and erase by
  * setting NVM_CTRL[CLR_FLASH_CACHE] and LPCAC_CTRL[CLR_LPCAC], but never
  * writes them back to 0. Both bits hold their cache cleared while set, so
