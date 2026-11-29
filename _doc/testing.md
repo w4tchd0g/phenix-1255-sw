@@ -38,7 +38,7 @@ dummy load on the TX output and on the PA output.
 | PA on with TX (*transmits*) | Run `phx_soapy_test tone`, measure as above | P1_23 low and PA supply on during the test, `phenix status` shows `pa: enabled`; PA supply off after the test |
 | PA shutdown paths (*transmits*) | Repeat the rows of [Link loss and safety](#link-loss-and-safety) that end with "PA off", measuring the PA supply | PA supply off at the time stated there |
 | Status LEDs | `phenix led <err\|info\|ok> on`, then `off`, for each LED; reboot afterwards | Each command lights the LED of the colour given in [board.md](../firmware/src/board/_doc/board.md#status-leds) |
-| LED states | Boot without host, then connect a host | Green blinks slowly, then lights steadily |
+| LED states | Boot without host, then connect a host | Lamp test at boot (green, yellow, red, 200 ms each), then green blinks slowly, then lights steadily |
 | Host link | Switch *Host link* in the menu to ETH, confirm; then back to USB | Reboot each time; `phenix status` and the display header report Ethernet and HS USB respectively, `phx_soapy_test rx` passes over each link |
 | DIO0/1/3 | `sx1255 info` | `dio` line shows 0 or 1 for each pin (a negative value means the pin is not configured) |
 | Buttons | Press Right, Left, OK briefly, then hold OK | Next page, previous page, menu opens, long press returns to the pages once 0.8 s are reached |

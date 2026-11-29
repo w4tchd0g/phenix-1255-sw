@@ -24,6 +24,16 @@ LOG_MODULE_REGISTER(board_io, LOG_LEVEL_INF);
 #define LED_FAST_TICKS   (100 / LED_TICK_MS)
 #define LED_FLASH_TICKS  (100 / LED_TICK_MS)
 
+/*
+ * Boot lamp test, run by the LED timer so that boot is not delayed. Modes
+ * set meanwhile (boot errors, factory reset) take effect when it ends.
+ */
+#define LED_TEST_STEP_TICKS (200 / LED_TICK_MS)
+
+static const enum board_led led_test_order[] = {BOARD_LED_OK, BOARD_LED_INFO, BOARD_LED_ERR};
+
+#define LED_TEST_TICKS (ARRAY_SIZE(led_test_order) * LED_TEST_STEP_TICKS)
+
 /* Boot input sampling */
 #define INPUT_SETTLE_US       1000
 #define FACTORY_RST_SAMPLES   10
@@ -84,6 +94,16 @@ static atomic_t pa_enabled;
 static void led_timer_handler(struct k_timer *timer)
 {
 	ARG_UNUSED(timer);
+
+	if (led_tick < LED_TEST_TICKS) {
+		enum board_led lit = led_test_order[led_tick / LED_TEST_STEP_TICKS];
+
+		for (int i = 0; i < BOARD_LED_COUNT; i++) {
+			gpio_pin_set_dt(&leds[i], (i == (int)lit) ? 1 : 0);
+		}
+		led_tick++;
+		return;
+	}
 
 	led_tick++;
 

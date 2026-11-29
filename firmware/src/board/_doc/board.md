@@ -32,6 +32,11 @@ PA off in this window.
 | LED1 yellow (INFO) | | Fallback IP address in use | Waiting for DHCP | Factory reset acknowledged |
 | LED2 red (ERR) | No error | Error, PA emergency shutdown | | Factory reset acknowledged |
 
+At boot each LED lights alone for 200 ms as a lamp test: green, yellow,
+then red. The test runs in the LED timer and does not delay the boot; a
+state set meanwhile (boot error, watchdog reset, factory reset) shows
+when the test ends.
+
 A short flash of LED1 indicates a late TX packet or an RX overflow.
 LED2 blinks slowly after a watchdog reset until the next successful stream
 start. The red LED of the FRDM-MCXN947 itself (P0_10) is used only on
