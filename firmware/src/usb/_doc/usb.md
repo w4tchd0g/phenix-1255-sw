@@ -120,7 +120,22 @@ device would be possible only by disabling the endpoints.
 
 If the host does not read RX packets in time, the device drops them and
 reports the loss in `rx_dropped` and the discontinuity flag, exactly as on
-Ethernet.
+Ethernet. A dropped packet still takes a sequence number, so the host can
+count the packets that were not sent.
+
+The device buffers cover only about 5 ms; the host keeps 64 sample IN
+transfers queued (about 38 ms, see
+[soapy.md](../../../../soapy/_doc/soapy.md#usb-transport)), so the host
+controller goes on reading while the host software is briefly stalled.
+
+`stream status` shows two sample IN counters since the session was opened
+(line `usb_sample_in`):
+
+- RX packets that found all sample IN buffers queued and were dropped;
+- the longest time queued RX data waited for the host to read it. The
+  controller sends queued data as soon as the host reads, so this is the
+  longest time the host did not read the endpoint. Values well above 1 ms
+  mean the host ran out of queued transfers.
 
 ## Host access
 

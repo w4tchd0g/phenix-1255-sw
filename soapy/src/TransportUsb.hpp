@@ -12,6 +12,7 @@
 #include "Transport.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -69,7 +70,45 @@ private:
         std::deque<std::vector<uint8_t>> items;
     };
 
+    // RX completion timing diagnostics. Only touched by the libusb event
+    // thread (completion callbacks), so no locking.
+    struct RxDiag
+    {
+        using Clock = std::chrono::steady_clock;
+
+        bool started = false;
+        Clock::time_point last;         // completion of the previous RX packet
+        uint32_t lastSeq = 0;
+        uint32_t lastDropped = 0;
+
+        // Pause in RX completions being followed up
+        bool inEvent = false;
+        bool burstOpen = false;
+        Clock::time_point eventStart;   // first completion after the pause
+        double gapMs = 0;               // longest pause within the event
+        unsigned burst = 0;             // most packets completed back to back after a pause
+        unsigned curBurst = 0;
+        bool catchUpOpen = false;
+        unsigned catchUp = 0;           // most packets completed faster than real time after it
+        unsigned curCatchUp = 0;
+        unsigned received = 0;          // packets completed since the pause
+        uint32_t seqBefore = 0;
+        uint32_t droppedBefore = 0;
+        Clock::time_point lastWarn;
+        unsigned suppressed = 0;
+
+        // Periodic summary, enabled with PHX_USB_DIAG=1
+        bool summary = false;
+        Clock::time_point lastSummary;
+        uint64_t packets = 0;
+        double maxGapMs = 0;
+        unsigned gaps2 = 0;
+        unsigned gaps4 = 0;
+    };
+
     static void inCallback(libusb_transfer *transfer);
+    void noteRxPacket(const uint8_t *data, size_t len);
+    void finishRxEvent(uint32_t seq, uint32_t dropped);
     static void outCallback(libusb_transfer *transfer);
 
     void open(const std::string &serial);
@@ -108,6 +147,7 @@ private:
 
     Queue _ctrlQueue;
     Queue _sampleQueue;
+    RxDiag _rxDiag;
 };
 
 } // namespace phx

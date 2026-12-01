@@ -26,6 +26,7 @@
 #include "stream/sample_io.h"
 #include "stream/stream.h"
 #include "update/fw_update.h"
+#include "usb/transport_usb.h"
 
 static void print_net_cfg(const struct shell *sh, const struct phenix_net_cfg *cfg)
 {
@@ -1000,6 +1001,12 @@ static int cmd_stream_status(const struct shell *sh, size_t argc, char **argv)
 	shell_print(sh, "rx_packets:     %u (dropped samples %u)", io.rx_packets, io.rx_dropped);
 	shell_print(sh, "tx_packets:     %u (sequence gaps %u, invalid %u)", io.tx_packets,
 		    io.tx_seq_gaps, io.tx_invalid);
+
+	struct transport_usb_stats usb;
+
+	transport_usb_get_stats(&usb);
+	shell_print(sh, "usb_sample_in:  %u packets found all buffers queued, longest wait %u us",
+		    usb.sample_in_full, usb.sample_in_max_wait_us);
 
 	return 0;
 }

@@ -32,6 +32,36 @@ the most recent RX timestamp and the host time since its arrival; the device
 is not queried. Counter values and nanoseconds are converted with
 `SoapySDR::ticksToTimeNs` / `timeNsToTicks` at the current sample rate.
 
+## USB transport
+
+Every RX packet (0.6 ms) is one bulk transfer. The module keeps 64 sample IN
+transfers queued, so the host controller can receive about 38 ms of RX data
+while the completion handling does not run. The device itself holds only
+about 5 ms ([usb.md](../../firmware/src/usb/_doc/usb.md#device-buffers)). On
+macOS the libusb threads were measured stalling for up to 20 ms, which the
+former 16 transfers (9.6 ms) did not cover.
+
+When RX completions pause and the device reports lost packets, the module
+logs a warning such as
+
+```
+Phenix-1255 USB: RX completions paused for 19.8 ms, then 10 packets back to back,
+25 catching up; device could not send 14 packets, dropped 5040 samples
+```
+
+- *back to back*: packets the host had already received while the
+  completions were not handled (host software stalled);
+- *catching up*: packets that followed faster than real time, a backlog
+  drained from the device;
+- *could not send*: packets the device dropped because all its sample IN
+  buffers were queued (from the sequence numbers).
+
+With the environment variable `PHX_USB_DIAG=1` the module also reports pauses
+of 4 ms or more without loss and logs a summary every 10 s (packets, longest
+pause, number of pauses of 2 ms and 4 ms or more). The firmware side of the
+same measurement is `usb_sample_in` in `stream status`
+([usb.md](../../firmware/src/usb/_doc/usb.md#device-buffers)).
+
 ## Gains
 
 `setGain()` sends `SET_GAIN` and stores the value from the response, which

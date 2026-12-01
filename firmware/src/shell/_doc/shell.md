@@ -58,7 +58,7 @@ commands are refused.
 | Command | Purpose |
 |---|---|
 | `stream start` / `stream stop` | Start/stop the I2S interface and the sample counter (the PA is not switched) |
-| `stream status` | Counter, FIFO and frame sync errors, missed TX refill blocks (`tx_refill_late`), packet counters |
+| `stream status` | Counter, FIFO and frame sync errors, missed TX refill blocks (`tx_refill_late`), packet counters, USB sample IN counters (`usb_sample_in`, see [usb.md](../../usb/_doc/usb.md#device-buffers)) |
 | `stream regs` | SAI registers |
 | `stream rate [ms]` | Counter rate against the CPU clock |
 | `stream check [ms]` | Counter monotonicity under continuous reads |

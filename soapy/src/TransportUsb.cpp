@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 
@@ -24,7 +25,12 @@ constexpr int INTERFACE = 0;
 // Queued IN transfers keep the endpoints busy while the host processes data
 constexpr size_t CTRL_IN_TRANSFERS = 4;
 constexpr size_t CTRL_IN_BUFFER = 512;
-constexpr size_t SAMPLE_IN_TRANSFERS = 16;
+// One RX packet (600 us) per transfer, so 64 transfers keep the host
+// controller reading for about 38 ms while the completion handling stalls.
+// The device itself holds only about 5 ms (SAMPLE_IN_BUFS in
+// firmware/src/usb/transport_usb.c). On macOS the libusb threads were seen
+// stalling for up to 20 ms, which 16 transfers (9.6 ms) did not cover.
+constexpr size_t SAMPLE_IN_TRANSFERS = 64;
 constexpr size_t SAMPLE_IN_BUFFER = 2048;
 // About 20 ms of TX packets at 600 kHz in flight
 constexpr size_t SAMPLE_OUT_TRANSFERS = 32;
@@ -32,6 +38,15 @@ constexpr size_t SAMPLE_OUT_TRANSFERS = 32;
 // Received messages kept until they are read
 constexpr size_t CTRL_QUEUE_MAX = 64;
 constexpr size_t SAMPLE_QUEUE_MAX = 4096;
+
+// RX timing diagnostics (noteRxPacket). RX packets are 600 us apart at every
+// sample rate, so the thresholds do not depend on the rate.
+constexpr double DIAG_GAP_MS = 2.0;   // a longer pause between completions is followed
+constexpr double DIAG_WARN_MS = 4.0;  // and reported from this length (device holds ~4.8 ms)
+constexpr double DIAG_BURST_MS = 0.15; // completions closer than this were waiting on the host
+constexpr double DIAG_CATCH_UP_MS = 0.45; // faster than real time: a backlog is drained
+constexpr auto DIAG_SETTLE = std::chrono::milliseconds(20);
+constexpr auto DIAG_SUMMARY_INTERVAL = std::chrono::seconds(10);
 
 constexpr unsigned CTRL_OUT_TIMEOUT_MS = 1000;
 constexpr int TX_SLOT_TIMEOUT_MS = 1000;
@@ -213,6 +228,9 @@ void TransportUsb::startReaders()
         }
     };
 
+    const char *diag = std::getenv("PHX_USB_DIAG");
+    _rxDiag.summary = diag != nullptr && *diag != '\0' && std::strcmp(diag, "0") != 0;
+
     setup(_ctrlIn, CTRL_IN_TRANSFERS, CTRL_IN_BUFFER);
     setup(_sampleIn, SAMPLE_IN_TRANSFERS, SAMPLE_IN_BUFFER);
     setup(_sampleOut, SAMPLE_OUT_TRANSFERS, PHX_MAX_SAMPLE_PACKET_BYTES);
@@ -265,6 +283,8 @@ void TransportUsb::inCallback(libusb_transfer *t)
     switch (t->status) {
     case LIBUSB_TRANSFER_COMPLETED:
         if (t->actual_length > 0) {
+            if (t->endpoint == PHX_USB_EP_SAMPLE_IN)
+                self->noteRxPacket(t->buffer, static_cast<size_t>(t->actual_length));
             Queue &q = (t->endpoint == PHX_USB_EP_CTRL_IN) ? self->_ctrlQueue
                                                            : self->_sampleQueue;
             const size_t max = (&q == &self->_ctrlQueue) ? CTRL_QUEUE_MAX : SAMPLE_QUEUE_MAX;
@@ -298,6 +318,140 @@ void TransportUsb::inCallback(libusb_transfer *t)
     slot->busy = false;
     self->_pending--;
     self->_pendingCond.notify_all();
+}
+
+/*
+ * RX completion timing. The device sends an RX packet every 600 us and holds
+ * only a few ms of them (SAMPLE_IN_BUFS in firmware/src/usb/transport_usb.c);
+ * when its buffers are full it drops packets, still counting their sequence
+ * numbers. A pause in completions is followed for DIAG_SETTLE and then
+ * reported together with the number of packets the device could not send:
+ * always when the device lost samples, with PHX_USB_DIAG=1 also when not.
+ *
+ * The packets completed after a pause tell where it was:
+ * - back to back, about SAMPLE_IN_TRANSFERS of them: the host had received
+ *   them and the completions were not handled, i.e. this event thread (or
+ *   the libusb darwin thread before it) did not run;
+ * - catching up (faster than real time, but not back to back): a backlog
+ *   drained from the device, one transfer at a time. The host transfers were
+ *   queued but no data arrived, i.e. the host controller or the device did
+ *   not move data. The firmware's longest IN wait tells which of the two.
+ */
+void TransportUsb::noteRxPacket(const uint8_t *data, size_t len)
+{
+    phx_sample_hdr hdr;
+    if (len < sizeof(hdr))
+        return;
+    std::memcpy(&hdr, data, sizeof(hdr));
+    if (hdr.magic != PHX_SAMPLE_MAGIC || hdr.type != PHX_SAMPLE_RX)
+        return;
+
+    RxDiag &d = _rxDiag;
+    const auto now = RxDiag::Clock::now();
+    // A new stream or session restarts the device counters: start over
+    if (d.started && (now - d.last > std::chrono::seconds(1) ||
+                      static_cast<int32_t>(hdr.seq - d.lastSeq) <= 0 ||
+                      hdr.rx_dropped < d.lastDropped)) {
+        d.started = false;
+        d.inEvent = false;
+    }
+    if (!d.started) {
+        d.started = true;
+        d.last = now;
+        d.lastSummary = now;
+        d.lastSeq = hdr.seq;
+        d.lastDropped = hdr.rx_dropped;
+        return;
+    }
+
+    const double dtMs = std::chrono::duration<double, std::milli>(now - d.last).count();
+    d.last = now;
+    d.packets++;
+    d.maxGapMs = std::max(d.maxGapMs, dtMs);
+    if (dtMs >= DIAG_GAP_MS)
+        d.gaps2++;
+    if (dtMs >= DIAG_WARN_MS)
+        d.gaps4++;
+
+    if (dtMs >= DIAG_GAP_MS && !d.inEvent) {
+        d.inEvent = true;
+        d.gapMs = 0;
+        d.burst = 0;
+        d.catchUp = 0;
+        d.received = 0;
+        d.seqBefore = d.lastSeq;
+        d.droppedBefore = d.lastDropped;
+    }
+
+    if (d.inEvent) {
+        d.received++;
+        if (dtMs >= DIAG_GAP_MS) {
+            d.gapMs = std::max(d.gapMs, dtMs);
+            d.eventStart = now;
+            d.curBurst = 1;
+            d.burstOpen = true;
+            d.curCatchUp = 1;
+            d.catchUpOpen = true;
+        } else {
+            if (d.burstOpen && dtMs < DIAG_BURST_MS)
+                d.curBurst++;
+            else
+                d.burstOpen = false;
+            if (d.catchUpOpen && dtMs < DIAG_CATCH_UP_MS)
+                d.curCatchUp++;
+            else
+                d.catchUpOpen = false;
+        }
+        d.burst = std::max(d.burst, d.curBurst);
+        d.catchUp = std::max(d.catchUp, d.curCatchUp);
+        if (now - d.eventStart >= DIAG_SETTLE)
+            finishRxEvent(hdr.seq, hdr.rx_dropped);
+    }
+
+    d.lastSeq = hdr.seq;
+    d.lastDropped = hdr.rx_dropped;
+
+    if (d.summary && now - d.lastSummary >= DIAG_SUMMARY_INTERVAL) {
+        SoapySDR::logf(SOAPY_SDR_INFO,
+                       "Phenix-1255 USB: %llu RX packets, longest pause %.1f ms, "
+                       "pauses >= %.0f ms: %u, >= %.0f ms: %u",
+                       static_cast<unsigned long long>(d.packets), d.maxGapMs, DIAG_GAP_MS,
+                       d.gaps2, DIAG_WARN_MS, d.gaps4);
+        d.lastSummary = now;
+        d.packets = 0;
+        d.maxGapMs = 0;
+        d.gaps2 = 0;
+        d.gaps4 = 0;
+    }
+}
+
+void TransportUsb::finishRxEvent(uint32_t seq, uint32_t dropped)
+{
+    RxDiag &d = _rxDiag;
+    d.inEvent = false;
+
+    // The device numbers every packet, also the ones it could not send
+    const uint32_t numbered = seq - d.seqBefore;
+    const uint32_t notSent = numbered > d.received ? numbered - d.received : 0;
+    const uint32_t droppedSamples = dropped - d.droppedBefore;
+    // Pauses without loss are covered by the queued transfers and only
+    // reported with PHX_USB_DIAG
+    const bool loss = notSent != 0 || droppedSamples != 0;
+    if (!loss && !(d.summary && d.gapMs >= DIAG_WARN_MS))
+        return;
+
+    const auto now = RxDiag::Clock::now();
+    if (now - d.lastWarn < std::chrono::seconds(1)) {
+        d.suppressed++;
+        return;
+    }
+    SoapySDR::logf(SOAPY_SDR_WARNING,
+                   "Phenix-1255 USB: RX completions paused for %.1f ms, then %u packets back "
+                   "to back, %u catching up; device could not send %u packets, dropped %u "
+                   "samples (%u more events in the last second)",
+                   d.gapMs, d.burst, d.catchUp, notSent, droppedSamples, d.suppressed);
+    d.lastWarn = now;
+    d.suppressed = 0;
 }
 
 void TransportUsb::outCallback(libusb_transfer *t)

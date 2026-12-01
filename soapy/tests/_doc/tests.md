@@ -27,6 +27,11 @@ sample rate, tone offset in Hz.
 The program aborts on stream errors instead of retrying, so a lost device
 cannot fill a redirected log; cap redirected output anyway (`| tail`).
 
+For RX sample drops over USB, run `rx` for 10 minutes with `PHX_USB_DIAG=1`
+and compare the reported pauses with `usb_sample_in` in the firmware's
+`stream status`
+([soapy.md](../../_doc/soapy.md#usb-transport)).
+
 ## phx_loopback_test
 
 Verifies that a burst transmitted at sample counter *N* always appears at

@@ -83,7 +83,9 @@ packets from the ring, converts them to CS16 and sends them with the counter
 value of their first sample. A packet covers about 0.6 ms (360 samples at
 600 kHz, at least 16 samples). If the host or the link is too slow and the
 backlog approaches the ring size, the pump skips ahead, sets the discontinuity flag
-and counts the lost samples in `rx_dropped`.
+and counts the lost samples in `rx_dropped`. A packet that the transport
+cannot queue (all its buffers in use) is dropped the same way; it keeps its
+sequence number, so the host sees the gap in the sequence as well.
 
 **TX:** received TX packets (`sample_io.c`) are copied into a buffer of 32768
 samples indexed by the counter value. The TX DMA interrupt moves the next

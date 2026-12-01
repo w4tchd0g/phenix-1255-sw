@@ -83,6 +83,18 @@ UDC_BUF_POOL_DEFINE(sample_in_pool, SAMPLE_IN_BUFS, SAMPLE_IN_BUF_SIZE,
 
 static atomic_t usb_state;
 static struct usbd_class_data *usb_cdata;
+
+/*
+ * Sample IN diagnostics. The controller sends queued IN data as soon as the
+ * host reads, so the time queued data waits for a completion is the time
+ * the host did not read the endpoint. An RX packet that finds every buffer
+ * queued is dropped by the RX pump (sample_io.c).
+ */
+static struct k_spinlock sample_in_lock;
+static uint32_t sample_in_queued;     /* Buffers queued and not completed */
+static uint32_t sample_in_wait_start; /* Cycle count since data is waiting */
+static uint32_t sample_in_max_wait;   /* Longest wait in cycles */
+static atomic_t sample_in_full;
 static K_FIFO_DEFINE(ctrl_rx_fifo);
 
 static void link_lost_handler(struct k_work *work);
@@ -298,8 +310,70 @@ static int usb_send_ctrl(const void *msg, size_t len)
 
 static int usb_send_sample(const void *pkt, size_t len)
 {
+	k_spinlock_key_t key;
+	int err;
+
+	/*
+	 * Counted as queued before the enqueue: the completion runs in the
+	 * USB stack thread, which preempts the RX pump.
+	 */
+	key = k_spin_lock(&sample_in_lock);
+	if (sample_in_queued++ == 0U) {
+		sample_in_wait_start = k_cycle_get_32();
+	}
+	k_spin_unlock(&sample_in_lock, key);
+
 	/* Never blocks the RX pump: a full queue drops the packet */
-	return send_in(&sample_in_pool, ep_sample_in(), pkt, len, K_NO_WAIT);
+	err = send_in(&sample_in_pool, ep_sample_in(), pkt, len, K_NO_WAIT);
+	if (err != 0) {
+		key = k_spin_lock(&sample_in_lock);
+		sample_in_queued--;
+		k_spin_unlock(&sample_in_lock, key);
+		if (err == -ENOMEM) {
+			atomic_inc(&sample_in_full);
+		}
+	}
+
+	return err;
+}
+
+static void sample_in_completed(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&sample_in_lock);
+	const uint32_t now = k_cycle_get_32();
+
+	if (sample_in_queued > 0U) {
+		const uint32_t wait = now - sample_in_wait_start;
+
+		if (wait > sample_in_max_wait) {
+			sample_in_max_wait = wait;
+		}
+		sample_in_queued--;
+		/* The next queued buffer waits from now on */
+		sample_in_wait_start = now;
+	}
+	k_spin_unlock(&sample_in_lock, key);
+}
+
+static void sample_in_stats_reset(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&sample_in_lock);
+
+	/* Buffers left queued by a previous host restart their wait now */
+	sample_in_wait_start = k_cycle_get_32();
+	sample_in_max_wait = 0U;
+	k_spin_unlock(&sample_in_lock, key);
+	atomic_clear(&sample_in_full);
+}
+
+void transport_usb_get_stats(struct transport_usb_stats *stats)
+{
+	k_spinlock_key_t key = k_spin_lock(&sample_in_lock);
+	const uint32_t max_wait = sample_in_max_wait;
+
+	k_spin_unlock(&sample_in_lock, key);
+	stats->sample_in_full = (uint32_t)atomic_get(&sample_in_full);
+	stats->sample_in_max_wait_us = k_cyc_to_us_floor32(max_wait);
 }
 
 /*
@@ -352,6 +426,7 @@ static void handle_ctrl_message(const uint8_t *msg, size_t len)
 			control_session_close();
 		}
 		if (control_session_open(&usb_transport) == 0) {
+			sample_in_stats_reset();
 			atomic_set_bit(&usb_state, STATE_SESSION);
 			LOG_INF("Host connected (USB %s speed)", is_high_speed() ? "high" : "full");
 		}
@@ -416,6 +491,9 @@ static int phx_request(struct usbd_class_data *const c_data, struct net_buf *buf
 	/* IN transfers: completed, or cancelled on session close or reset */
 	if (err != 0 && err != -ECONNABORTED) {
 		LOG_DBG("Transfer on ep 0x%02x failed (%d)", ep, err);
+	}
+	if (ep == ep_sample_in()) {
+		sample_in_completed();
 	}
 	net_buf_unref(buf);
 
